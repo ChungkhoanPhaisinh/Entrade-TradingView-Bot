@@ -1,0 +1,21 @@
+name = "entrade-bot"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# Mỗi khách tự triển khai Worker riêng trong tài khoản Cloudflare của mình.
+# Mật khẩu Entrade và khóa webhook CHỈ đặt bằng "wrangler secret put", không ghi vào file này.
+
+[vars]
+# "demo" = Entrade giả lập (an toàn). Chỉ đổi thành "real" khi đã thử kỹ và chủ ý đặt lệnh thật.
+MODE = "demo"
+# Trần khối lượng mỗi lệnh (chặn nhầm số lớn từ cảnh báo).
+MAX_VOLUME = "10"
+
+# Dùng để nhớ phiên đăng nhập và chống lệnh trùng. Tạo bằng: npx wrangler kv namespace create STATE
+# rồi dán id nhận được vào đây.
+[[kv_namespaces]]
+binding = "STATE"
+id = "THAY_BANG_ID_KV_CUA_BAN"
+
+[observability]
+enabled = true

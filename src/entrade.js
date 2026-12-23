@@ -1,0 +1,158 @@
+// Gọi API Entrade (tài liệu công khai: https://hdsd2.entrade.com.vn). Không bao giờ ghi mật khẩu hay token vào log.
+
+const HOST = "https://services.entrade.com.vn";
+const AUTH_URL = `${HOST}/entrade-api/v2/auth`;
+const DERIVATIVES_URL = `${HOST}/entrade-api/derivatives`;
+// Entrade trả 406 nếu không có User-Agent, nên luôn gửi một giá trị.
+const USER_AGENT = "EntradeBot/1.0";
+
+export class EntradeError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.name = "EntradeError";
+    this.status = status;
+  }
+}
+
+/** Đường dẫn theo chế độ: demo dùng nhánh papertrade. */
+export function apiBase(demo) {
+  return `${HOST}/${demo ? "papertrade-entrade-api" : "entrade-api"}`;
+}
+
+/** Đọc hạn của JWT (giây Unix); null nếu không đọc được. */
+export function jwtExpiry(token) {
+  try {
+    const part = String(token).split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const payload = JSON.parse(atob(part.padEnd(Math.ceil(part.length / 4) * 4, "=")));
+    return Number.isFinite(payload.exp) ? payload.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Chọn gói vay: theo LOAN_ID nếu cấu hình, không thì gói đầu tiên có mã hợp đồng này. */
+export function pickLoan(loans, names, wantedId) {
+  if (!Array.isArray(loans)) return null;
+  if (wantedId) return loans.find((l) => String(l.id) === String(wantedId)) ?? null;
+  const want = names.map((n) => String(n).toUpperCase());
+  return (
+    loans.find((l) => (l.portfolio ?? []).some((p) => want.includes(String(p.symbol).toUpperCase()))) ?? null
+  );
+}
+
+export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () => Date.now() }) {
+  const demo = String(env.MODE ?? "demo").toLowerCase() !== "real";
+  const base = apiBase(demo);
+
+  async function call(method, url, { token, body } = {}) {
+    const headers = { "User-Agent": USER_AGENT, "x-channel": "I", channel: "I", Accept: "application/json" };
+    if (body !== undefined) headers["Content-Type"] = "application/json; charset=utf-8";
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await doFetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      /* phản hồi không phải JSON */
+    }
+    return { status: res.status, ok: res.ok, data };
+  }
+
+  const fail = (what, r) =>
+    new EntradeError(`${what} lỗi (HTTP ${r.status})${r.data?.message ? `: ${r.data.message}` : ""}`, r.status);
+
+  async function login() {
+    if (!env.ENTRADE_USER || !env.ENTRADE_PASSWORD) throw new EntradeError("Chưa đặt secret ENTRADE_USER / ENTRADE_PASSWORD", 500);
+    const r = await call("POST", AUTH_URL, { body: { username: env.ENTRADE_USER, password: env.ENTRADE_PASSWORD } });
+    if (!r.ok || !r.data?.token) throw fail("Đăng nhập Entrade", r);
+    return r.data.token;
+  }
+
+  /** Phiên đã đăng nhập: JWT + investorId, nhớ trong KV tới gần hết hạn để webhook sau không phải đăng nhập lại. */
+  async function session(forceRefresh = false) {
+    const key = `session:${demo ? "demo" : "real"}`;
+    if (!forceRefresh) {
+      const cached = await kv.get(key, "json");
+      if (cached?.token && cached.exp * 1000 - now() > 5 * 60 * 1000) return cached;
+    }
+    const token = await login();
+    const me = await call("GET", `${base}/investors/_me`, { token });
+    if (!me.ok || !me.data?.investorId) throw fail("Lấy thông tin nhà đầu tư", me);
+    const exp = jwtExpiry(token) ?? Math.floor(now() / 1000) + 7 * 3600;
+    const s = { token, exp, investorId: me.data.investorId };
+    await kv.put(key, JSON.stringify(s), { expirationTtl: Math.max(60, exp - Math.floor(now() / 1000)) });
+    return s;
+  }
+
+  /** Gọi có token; nếu bị 401 thì đăng nhập lại đúng một lần. */
+  async function authed(method, urlOf, body) {
+    let s = await session();
+    let r = await call(method, urlOf(s), { token: s.token, body });
+    if (r.status === 401) {
+      s = await session(true);
+      r = await call(method, urlOf(s), { token: s.token, body });
+    }
+    return r;
+  }
+
+  /** Đổi VN30F1M thành mã hợp đồng thật (41I1...) bằng danh sách công khai của Entrade; mã thật giữ nguyên. */
+  async function resolveSymbol(input) {
+    const want = String(input).toUpperCase();
+    const key = "derivatives";
+    let list = await kv.get(key, "json");
+    if (!Array.isArray(list)) {
+      const r = await call("GET", DERIVATIVES_URL);
+      if (!r.ok || !Array.isArray(r.data?.data)) throw fail("Lấy danh sách hợp đồng phái sinh", r);
+      list = r.data.data
+        .filter((d) => d?.symbol)
+        .map((d) => ({ symbol: String(d.symbol).toUpperCase(), type: String(d.type ?? "").toUpperCase() }));
+      await kv.put(key, JSON.stringify(list), { expirationTtl: 3600 });
+    }
+    const byType = list.find((d) => d.type === want);
+    if (byType) return { symbol: byType.symbol, type: byType.type };
+    const bySymbol = list.find((d) => d.symbol === want);
+    if (bySymbol) return { symbol: bySymbol.symbol, type: bySymbol.type };
+    throw new EntradeError(`Mã ${want} không có trong danh sách hợp đồng phái sinh Entrade`, 400);
+  }
+
+  async function loanFor(names) {
+    const r = await authed("GET", (s) => `${base}/investors/${s.investorId}/derivative_margin_portfolios`);
+    if (!r.ok) throw fail("Lấy gói vay", r);
+    const loan = pickLoan(r.data?.data, names, env.LOAN_ID);
+    if (!loan) throw new EntradeError("Không tìm thấy gói vay phù hợp (đặt biến LOAN_ID nếu có nhiều gói)", 400);
+    return loan;
+  }
+
+  return {
+    demo,
+    resolveSymbol,
+    loanFor,
+    placeOrder: async (order) => {
+      const r = await authed("POST", () => `${base}/derivative/orders`, order);
+      if (!r.ok) throw fail("Đặt lệnh", r);
+      return r.data;
+    },
+    investorId: async () => (await session()).investorId,
+    listOrders: async () => {
+      const r = await authed("GET", (s) => `${base}/derivative/orders?investorId=${s.investorId}&_start=0&_end=100000`);
+      if (!r.ok) throw fail("Lấy danh sách lệnh", r);
+      return r.data?.data ?? [];
+    },
+    cancelOrder: async (id) => {
+      const r = await authed("DELETE", () => `${base}/derivative/orders/${id}`);
+      if (!r.ok) throw fail("Hủy lệnh", r);
+    },
+    listDeals: async () => {
+      const r = await authed("GET", (s) => `${base}/derivative/deals?_end=100000&_start=0&investorId=${s.investorId}`);
+      if (!r.ok) throw fail("Lấy danh sách vị thế", r);
+      return r.data?.data ?? [];
+    },
+    closeDeal: async (id) => {
+      const r = await authed("POST", () => `${base}/derivative/deals/${id}/_close_deal`, {
+        orderType: "LO",
+        triggeredBy: "close-deal",
+      });
+      if (!r.ok) throw fail("Đóng vị thế", r);
+    },
+  };
+}

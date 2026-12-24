@@ -1,83 +1,83 @@
-# Bot Entrade nhận webhook TradingView (Cloudflare Worker)
+# Hướng dẫn cài và dùng bot Entrade cho TradingView
 
-Worker này nhận cảnh báo (webhook) từ TradingView rồi đặt lệnh **phái sinh trên Entrade**. Không cần máy bật 24/7, không cần AmiBroker, không cần tài khoản DNSE, không cần OTP.
+Bot nhận cảnh báo từ TradingView rồi đặt lệnh **phái sinh trên Entrade**. Mỗi người tự cài bot riêng trong tài khoản Cloudflare của mình, nên mật khẩu Entrade chỉ nằm trong tài khoản của chính bạn.
 
-**Trạng thái:** đã có test tự động với Entrade giả lập. **Chưa thử với Entrade và Cloudflare thật.** Phải thử ở chế độ `demo` trước (mục 5).
+**Chi phí:** dùng gói miễn phí của Cloudflare, không cần thẻ tín dụng (hạn mức có thể đổi, xem trang giá của Cloudflare). TradingView cần gói trả phí mới có webhook và phải bật xác thực hai lớp (2FA).
 
-## Mỗi khách tự triển khai Worker riêng
-Mật khẩu Entrade chỉ nằm trong "secret" của Worker trong tài khoản Cloudflare của chính bạn. Không gửi mật khẩu cho ai, không ghi vào file, không dán vào chat.
+## Phần A. Cài đặt (khoảng 5 phút, không cần gõ lệnh)
 
-## Cần có
-- Tài khoản Cloudflare (gói miễn phí). Node.js cài trên máy.
-- Tài khoản Entrade (SĐT và mật khẩu). Nên bắt đầu với phần **demo** của Entrade.
-- TradingView gói có webhook (gói trả phí; TradingView chỉ gửi tới cổng 80/443).
+1. Mở trang GitHub của bot và bấm nút **Deploy to Cloudflare**.
+2. Đăng nhập (hoặc tạo) tài khoản Cloudflare miễn phí và cho phép kết nối GitHub nếu được hỏi.
+3. Form hiện ra chỉ cần **một thứ bắt buộc**: `ADMIN_KEY`, là mật khẩu để vào trang quản trị.
+   - Tự nghĩ một chuỗi ngẫu nhiên **dài** (ít nhất 12 ký tự, nên 24 ký tự trở lên, gồm chữ và số).
+   - **Lưu chuỗi này vào chỗ an toàn** (ví dụ trình quản lý mật khẩu). Quên thì đặt lại trong Cloudflare: Workers, chọn bot, Settings, Variables and Secrets.
+   - Các ô khác (`MODE`, `MAX_VOLUME`, `DEDUPE_SECONDS`) cứ để mặc định.
+4. Bấm **Deploy** và chờ vài chục giây. Cloudflare báo địa chỉ của bot, dạng `https://entrade-bot.<tên-bạn>.workers.dev`.
 
-## 1. Triển khai (PowerShell, trong thư mục `entrade_bot_worker`)
-Lần đầu `npx` hỏi có tải công cụ `wrangler` không, gõ `y`.
+### Cài bằng trợ lý AI (tùy chọn)
+Nếu bạn dùng một trợ lý AI có quyền chạy lệnh trên máy (ví dụ Claude Code), dán đoạn sau cho nó:
 
-```powershell
-npx wrangler login
-npx wrangler kv namespace create STATE
-```
-Lệnh thứ hai in ra một `id`. Mở `wrangler.toml`, thay `THAY_BANG_ID_KV_CUA_BAN` bằng id đó. Rồi:
+> Hãy tải repo https://github.com/ChungkhoanPhaisinh/Entrade-TradingView-Bot về một thư mục mới, đăng nhập Cloudflare bằng `npx wrangler login` (tôi sẽ xác nhận trên trình duyệt), tạo kho KV tên STATE, ghi id vào wrangler.toml, đặt secret ADMIN_KEY bằng một chuỗi ngẫu nhiên dài do bạn sinh rồi **đưa chuỗi đó cho tôi cất** (đừng ghi vào tệp trong repo), sau đó `npx wrangler deploy` và báo địa chỉ Worker. Đừng đổi chế độ sang tiền thật.
 
-```powershell
-npx wrangler secret put ENTRADE_USER
-npx wrangler secret put ENTRADE_PASSWORD
-npx wrangler secret put WEBHOOK_KEY
-npx wrangler deploy
-```
-- `ENTRADE_USER`: số điện thoại đăng nhập Entrade. `ENTRADE_PASSWORD`: mật khẩu Entrade.
-- `WEBHOOK_KEY`: một chuỗi dài, ngẫu nhiên, chỉ gồm chữ và số, tự đặt. Ai có chuỗi này đều đặt lệnh được, nên giữ kín.
-- Cuối lệnh `deploy` có địa chỉ dạng `https://entrade-bot.<tên-bạn>.workers.dev`.
+Cách này cần máy có Node.js. Nút Deploy ở trên đơn giản hơn.
 
-Nếu có nhiều gói vay và muốn chọn một gói, thêm vào `wrangler.toml` mục `[vars]` dòng `LOAN_ID = "<mã gói>"`.
+## Phần B. Dùng trang quản trị
 
-## 2. Kiểm tra Worker đã chạy
-Mở `https://entrade-bot.<tên-bạn>.workers.dev/health`. Phải thấy `{"ok":true,"mode":"demo"}`.
+Mở địa chỉ của bot (ví dụ `https://entrade-bot.<tên-bạn>.workers.dev`) và đăng nhập bằng `ADMIN_KEY`.
 
-## 3. Cảnh báo TradingView
-Trong cửa sổ tạo cảnh báo, mục **Webhook URL** dán:
-`https://entrade-bot.<tên-bạn>.workers.dev/trade/<WEBHOOK_KEY>`
+1. **Tài khoản Entrade:** nhập số điện thoại và mật khẩu Entrade, bấm **Lưu và kiểm tra đăng nhập**. Bot thử đăng nhập ngay và chỉ lưu khi đúng. Mật khẩu được mã hóa trong kho riêng của bạn và không bao giờ hiện lại.
+2. **Thử đặt lệnh:** bấm **Thử mua 1 hợp đồng**. Bot đặt một lệnh xa giá thị trường ở tài khoản **demo** rồi hủy ngay. Thấy "Thành công" nghĩa là đường đi từ bot tới Entrade đã thông.
+3. **Cài TradingView:** trang hiển thị sẵn địa chỉ webhook và các mẫu nội dung có nút **Copy**. Làm theo 5 bước ghi ngay trên trang:
+   - Tạo cảnh báo, sang thẻ **Notifications**, bật **Webhook URL** và dán địa chỉ webhook.
+   - Ở ô **Message**, xóa chữ có sẵn và dán một mẫu (mua, bán, đảo chiều, đóng vị thế, hoặc mẫu cho Strategy).
+   - Bấm **Create**.
 
-Mục **Message** (một lệnh mua LO 1 hợp đồng, giá lấy từ biểu đồ):
-```json
-{"symbol":"VN30F1M","side":"buy","type":"LO","price":{{close}},"volume":1}
-```
-Một số mẫu khác:
-- Bán thị trường, đóng vị thế mua trước: `{"symbol":"VN30F1M","side":"sell","type":"MTL","volume":1,"close_opposite":true}`
-- Đóng mọi vị thế VN30F1M: `{"action":"close","symbol":"VN30F1M"}`
-- Đóng riêng vị thế mua: `{"action":"close","symbol":"VN30F1M","side":"NB"}`
+Trên trang còn có: **Tạm dừng bot** (chốt chặn khẩn cấp, bot ngừng nhận lệnh ngay), lịch sử 20 lệnh gần nhất, và nút đổi khóa webhook nếu nghi bị lộ.
 
+## Phần C. Chạy thật (tiền thật)
+Mặc định bot ở chế độ **demo**. Chỉ chuyển sau khi demo chạy ổn định:
+1. Mục **Chế độ tiền thật** cuối trang quản trị: gõ chữ `TIEN THAT` và nhập lại mật khẩu quản trị.
+2. Ở chế độ tiền thật, mọi cảnh báo TradingView đặt lệnh thật. Bắt đầu với khối lượng 1.
+3. Muốn quay lại demo: bấm một nút trong cùng mục.
+
+## Nội dung cảnh báo (nếu tự viết)
 | Trường | Ý nghĩa |
 |---|---|
 | `symbol` | `VN30F1M` hoặc mã hợp đồng thật (ví dụ `41I1G9000`) |
 | `side` | `buy`/`NB` hoặc `sell`/`NS` |
 | `type` | `LO` (mặc định), `MTL`, `ATO`, `ATC`, `MOK`, `MAK`. LO bắt buộc có `price` |
 | `volume` | số nguyên từ 1 tới trần `MAX_VOLUME` (mặc định 10) |
-| `close_opposite` | `true`: trước khi đặt, đóng vị thế và hủy lệnh chờ **ngược chiều** (mặc định không) |
-| `id` | (tùy chọn) mã cảnh báo; cùng `id` gửi lại trong 2 phút chỉ đặt một lệnh |
+| `close_opposite` | `true`: trước khi đặt, đóng vị thế và hủy lệnh chờ **ngược chiều** |
+| `action` | `"close"`: đóng vị thế của `symbol` (có thể kèm `"side":"NB"` để chỉ đóng chiều mua) |
+| `id` | (tùy chọn) mã cảnh báo, ví dụ `"{{timenow}}"` |
 
-Worker tự bỏ qua lệnh trùng nội dung trong vài phút để TradingView gửi lại không đặt hai lệnh. Hệ quả: nếu một lệnh lỗi, gửi lại đúng nội dung trong vòng ~2 phút cũng bị bỏ qua; đổi `id` hoặc chờ.
+Chống trùng chỉ áp dụng khi cảnh báo có `id`: cùng `id` gửi lại trong `DEDUPE_SECONDS` giây (mặc định 60, tối đa 600) thì bị bỏ qua, để việc TradingView gửi lại không đặt hai lệnh. Không có `id` thì mỗi lần gửi là một tín hiệu mới và luôn được xử lý.
 
-## 4. Tự thử bằng PowerShell (không cần TradingView)
-Thêm `?wait=1` để thấy kết quả ngay (khóa nhập ẩn, không lưu):
+## Bảo mật
+- **Hai khóa riêng:** `ADMIN_KEY` để vào trang quản trị; khóa webhook (nằm trong địa chỉ webhook) để TradingView gửi lệnh. Ai có khóa webhook đều đặt lệnh được, nên đừng chia sẻ hay chụp màn hình địa chỉ này.
+- Mật khẩu Entrade được mã hóa bằng khóa suy ra từ `ADMIN_KEY`. **Nếu đổi `ADMIN_KEY`, phải nhập lại tài khoản Entrade.**
+- Trang quản trị giới hạn đoán sai mật khẩu (5 lần, rồi khóa 15 phút). Muốn chắc hơn, bật thêm Cloudflare Access (miễn phí) cho đường dẫn `/admin`.
+- Bot chỉ làm: mua/bán phái sinh và đóng vị thế. Chưa có cắt lỗ/chốt lời, lệnh điều kiện, Telegram, nhiều tài khoản.
+- Gói miễn phí của Cloudflare có hạn mức ghi vào kho nhớ mỗi ngày; nếu vượt, dịch vụ có thể ngừng tới hết ngày. Khách vào lệnh dày đặc nên theo dõi.
+- Lệnh tiền thật do bạn chịu trách nhiệm. `MAX_VOLUME` chỉ là chốt chặn khi nhập nhầm số lớn.
+
+## Cài bằng lệnh (cho người quen dùng dòng lệnh)
 ```powershell
-$key = Read-Host 'WEBHOOK_KEY' -MaskInput
-$body = '{"symbol":"VN30F1M","side":"buy","type":"LO","price":1300,"volume":1}'
-Invoke-RestMethod -Method Post -Uri "https://entrade-bot.<tên-bạn>.workers.dev/trade/$key`?wait=1" -Body $body
+git clone https://github.com/ChungkhoanPhaisinh/Entrade-TradingView-Bot
+cd Entrade-TradingView-Bot
+npx wrangler login
+npx wrangler secret put ADMIN_KEY
+npx wrangler deploy
 ```
-Không có `?wait=1`, Worker trả ngay `202 accepted` rồi đặt lệnh ở nền (vì TradingView chỉ chờ vài giây). Xem kết quả ở bảng điều khiển Cloudflare → Worker → Logs.
+`wrangler deploy` tự tạo kho nhớ (KV) cho bạn. Nếu bản của bạn báo thiếu id kho, chạy `npx wrangler kv namespace create STATE` rồi dán id vào `wrangler.toml`.
 
-## 5. Thử trước khi dùng lệnh thật
-1. Giữ `MODE = "demo"` (mặc định). Gửi vài lệnh, xem lệnh xuất hiện trong sổ lệnh **demo** của Entrade.
-2. Thử `close_opposite` và `action: close` ở demo.
-3. Chỉ khi mọi thứ đúng mới đổi `MODE = "real"` trong `wrangler.toml` rồi `npx wrangler deploy`. Bắt đầu với khối lượng 1.
-
-## Giới hạn và lưu ý
-- Bản này chỉ làm: mua/bán phái sinh và đóng vị thế. Chưa có cắt lỗ/chốt lời, lệnh điều kiện, Telegram, nhiều tài khoản.
-- Khóa nằm trong địa chỉ webhook nên có thể xuất hiện trong nhật ký của Cloudflare/TradingView. Nếu nghi lộ, đặt lại `WEBHOOK_KEY` (`npx wrangler secret put WEBHOOK_KEY`) và sửa địa chỉ trong cảnh báo.
-- Lệnh `real` là tiền thật. Bạn tự chịu trách nhiệm cấu hình cảnh báo; `MAX_VOLUME` chỉ là chốt chặn khi nhập nhầm số lớn.
+## Tự thử bằng PowerShell (không cần TradingView)
+Địa chỉ webhook và khóa lấy từ trang quản trị. Thêm `?wait=1` để thấy kết quả ngay:
+```powershell
+$url = Read-Host 'Địa chỉ webhook đầy đủ'
+Invoke-RestMethod -Method Post -Uri "$url`?wait=1" -Body '{"symbol":"VN30F1M","side":"buy","type":"LO","price":1300,"volume":1}'
+```
+Không có `?wait=1`, bot trả ngay `202 accepted` rồi đặt lệnh ở nền (vì TradingView chỉ chờ vài giây). Kết quả hiện ở bảng lịch sử trên trang quản trị.
 
 ## Kiểm tra mã nguồn
 ```powershell

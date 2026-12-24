@@ -17,6 +17,7 @@ const makeKv = () => {
       return type === "json" ? JSON.parse(v) : v;
     },
     put: async (k, v) => void m.set(k, v),
+    delete: async (k) => void m.delete(k),
   };
 };
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -246,6 +247,19 @@ test("webhook: gửi trùng (cùng id) chỉ đặt một lệnh", async () => {
   assert.equal((await second.json()).duplicate, true);
   await Promise.all(c.jobs);
   assert.equal(client.calls.length, 1);
+});
+
+test("webhook: không có id thì không chống trùng (hai lệnh giống hệt vẫn chạy cả hai)", async () => {
+  const client = fakeClient();
+  const e = env();
+  const c = ctx();
+  const body = { ...good };
+  const first = await handleTrade(post("/trade", body), e, c, { client });
+  const second = await handleTrade(post("/trade", body), e, c, { client });
+  assert.equal((await first.json()).duplicate, undefined);
+  assert.equal((await second.json()).duplicate, undefined);
+  await Promise.all(c.jobs);
+  assert.equal(client.calls.length, 2);
 });
 
 test("webhook: tham số sai -> 400, không đặt lệnh", async () => {

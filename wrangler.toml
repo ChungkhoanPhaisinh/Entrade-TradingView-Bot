@@ -10,12 +10,13 @@ compatibility_date = "2026-11-01"
 MODE = "demo"
 # Trần khối lượng mỗi lệnh (chặn nhầm số lớn từ cảnh báo).
 MAX_VOLUME = "10"
+# Chống trùng: chỉ áp dụng khi cảnh báo có "id". Số giây bỏ qua lệnh gửi lại cùng id (mặc định 60, tối đa 600).
+DEDUPE_SECONDS = "60"
 
-# Dùng để nhớ phiên đăng nhập và chống lệnh trùng. Tạo bằng: npx wrangler kv namespace create STATE
-# rồi dán id nhận được vào đây.
+# Kho nhớ phiên đăng nhập, cài đặt và chống trùng. Không ghi id: nút Deploy to Cloudflare tự tạo kho;
+# khi cài bằng lệnh, "wrangler deploy" cũng tự tạo kho mới.
 [[kv_namespaces]]
 binding = "STATE"
-id = "THAY_BANG_ID_KV_CUA_BAN"
 
 [observability]
 enabled = true

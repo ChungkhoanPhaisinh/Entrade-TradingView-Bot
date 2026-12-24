@@ -96,22 +96,24 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
   }
 
   /** Đổi VN30F1M thành mã hợp đồng thật (41I1...) bằng danh sách công khai của Entrade; mã thật giữ nguyên. */
-  async function resolveSymbol(input) {
+  async function resolveSymbol(input, { fresh = false } = {}) {
     const want = String(input).toUpperCase();
     const key = "derivatives";
-    let list = await kv.get(key, "json");
+    let list = fresh ? null : await kv.get(key, "json");
     if (!Array.isArray(list)) {
       const r = await call("GET", DERIVATIVES_URL);
       if (!r.ok || !Array.isArray(r.data?.data)) throw fail("Lấy danh sách hợp đồng phái sinh", r);
       list = r.data.data
         .filter((d) => d?.symbol)
-        .map((d) => ({ symbol: String(d.symbol).toUpperCase(), type: String(d.type ?? "").toUpperCase() }));
+        .map((d) => ({
+          symbol: String(d.symbol).toUpperCase(),
+          type: String(d.type ?? "").toUpperCase(),
+          marketPrice: Number.isFinite(Number(d.marketPrice)) ? Number(d.marketPrice) : null,
+        }));
       await kv.put(key, JSON.stringify(list), { expirationTtl: 3600 });
     }
-    const byType = list.find((d) => d.type === want);
-    if (byType) return { symbol: byType.symbol, type: byType.type };
-    const bySymbol = list.find((d) => d.symbol === want);
-    if (bySymbol) return { symbol: bySymbol.symbol, type: bySymbol.type };
+    const hit = list.find((d) => d.type === want) ?? list.find((d) => d.symbol === want);
+    if (hit) return { symbol: hit.symbol, type: hit.type, marketPrice: hit.marketPrice ?? null };
     throw new EntradeError(`Mã ${want} không có trong danh sách hợp đồng phái sinh Entrade`, 400);
   }
 
@@ -133,6 +135,12 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
       return r.data;
     },
     investorId: async () => (await session()).investorId,
+    /** Danh sách gói vay (để trang admin báo "đăng nhập được"). */
+    listLoans: async () => {
+      const r = await authed("GET", (s) => `${base}/investors/${s.investorId}/derivative_margin_portfolios`);
+      if (!r.ok) throw fail("Lấy gói vay", r);
+      return Array.isArray(r.data?.data) ? r.data.data : [];
+    },
     listOrders: async () => {
       const r = await authed("GET", (s) => `${base}/derivative/orders?investorId=${s.investorId}&_start=0&_end=100000`);
       if (!r.ok) throw fail("Lấy danh sách lệnh", r);

@@ -1,0 +1,233 @@
+// Trang quản trị: /admin (giao diện) và /admin/api/* (các thao tác).
+// Bảo mật: đăng nhập bằng ADMIN_KEY, phiên ký HMAC trong cookie HttpOnly/SameSite=Strict, giới hạn đoán sai,
+// mọi POST phải có header X-Requested-With. Trang KHÔNG BAO GIỜ hiển thị lại mật khẩu Entrade.
+
+import { makeSession, randomKey, verifySession } from "./crypto.js";
+import { keysMatch } from "./security.js";
+import { createEntradeClient } from "./entrade.js";
+import { executeRequest } from "./trade.js";
+import { PAGE_HTML } from "./admin_page.js";
+import {
+  clearSessions,
+  effectiveEnv,
+  ensureWebhookKey,
+  getEvents,
+  getSettings,
+  loadCreds,
+  modeOf,
+  saveCreds,
+  saveSettings,
+  webhookKeyOf,
+} from "./settings.js";
+
+const COOKIE = "bot_session";
+const MAX_TRIES = 5;
+const SECURITY_HEADERS = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+};
+
+const json = (data, status = 200, extra = {}) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", ...SECURITY_HEADERS, ...extra },
+  });
+
+const html = (body, status = 200) =>
+  new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy":
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+      ...SECURITY_HEADERS,
+    },
+  });
+
+const getCookie = (request, name) => {
+  const raw = request.headers.get("cookie") ?? "";
+  for (const part of raw.split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return v.join("=");
+  }
+  return "";
+};
+
+const mask = (user) => {
+  const s = String(user ?? "");
+  return s.length <= 4 ? "****" : `${s.slice(0, 3)}${"*".repeat(Math.max(2, s.length - 5))}${s.slice(-2)}`;
+};
+
+const errMsg = (e) => String(e?.message ?? e);
+
+export async function handleAdmin(request, env, ctx, deps = {}) {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const kv = env.STATE;
+
+  if (!env.ADMIN_KEY || String(env.ADMIN_KEY).length < 12) {
+    return html(
+      "<!doctype html><meta charset=utf-8><title>Chưa bật trang quản trị</title><body style='font-family:sans-serif;max-width:560px;margin:60px auto'>" +
+        "<h2>Chưa bật trang quản trị</h2><p>Hãy đặt secret <b>ADMIN_KEY</b> (chuỗi ngẫu nhiên dài từ 12 ký tự) trong Cloudflare rồi tải lại trang.</p></body>",
+      503
+    );
+  }
+
+  if (request.method === "GET" && path === "/admin") return html(PAGE_HTML);
+  if (!path.startsWith("/admin/api/")) return json({ ok: false, error: "Không có địa chỉ này" }, 404);
+  const route = path.slice("/admin/api/".length);
+
+  if (request.method === "POST" && request.headers.get("x-requested-with") !== "admin") {
+    return json({ ok: false, error: "Yêu cầu không hợp lệ" }, 403);
+  }
+  if (!(request.method === "POST" || (request.method === "GET" && route === "state"))) {
+    return json({ ok: false, error: "Sai phương thức" }, 405);
+  }
+
+  let body = {};
+  if (request.method === "POST") {
+    try {
+      body = JSON.parse((await request.text()) || "{}") ?? {};
+    } catch {
+      return json({ ok: false, error: "Nội dung không phải JSON" }, 400);
+    }
+  }
+
+  // ── đăng nhập ──
+  if (route === "login") {
+    const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+    const rlKey = `rl:${ip}`;
+    const tries = Number(await kv.get(rlKey)) || 0;
+    if (tries >= MAX_TRIES) return json({ ok: false, error: "Sai quá nhiều lần, thử lại sau 15 phút" }, 429);
+    if (!(await keysMatch(body.password ?? "", env.ADMIN_KEY))) {
+      await kv.put(rlKey, String(tries + 1), { expirationTtl: 900 });
+      return json({ ok: false, error: "Sai mật khẩu" }, 401);
+    }
+    if (tries) await kv.delete(rlKey);
+    const token = await makeSession(env.ADMIN_KEY);
+    return json({ ok: true }, 200, {
+      "Set-Cookie": `${COOKIE}=${token}; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=43200`,
+    });
+  }
+
+  if (!(await verifySession(env.ADMIN_KEY, getCookie(request, COOKIE)))) {
+    return json({ ok: false, error: "Chưa đăng nhập" }, 401);
+  }
+
+  if (route === "logout") {
+    return json({ ok: true }, 200, { "Set-Cookie": `${COOKIE}=; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=0` });
+  }
+
+  const settings = await getSettings(kv);
+  const makeClient = (eff) => deps.client ?? createEntradeClient({ kv, env: eff });
+
+  if (route === "state") {
+    const key = await ensureWebhookKey(kv, env, settings);
+    const creds = await loadCreds(kv, env);
+    return json({
+      ok: true,
+      mode: modeOf(env, settings),
+      paused: !!settings.paused,
+      hasCreds: !!creds,
+      credsUser: creds ? mask(creds.user) : null,
+      credsSource: creds?.source ?? null,
+      origin: url.origin,
+      webhookKey: key,
+      keyFromSecret: !!env.WEBHOOK_KEY,
+      maxVolume: Number(env.MAX_VOLUME) || 10,
+      events: await getEvents(kv),
+    });
+  }
+
+  if (route === "pause") {
+    const next = await saveSettings(kv, { paused: !!body.paused });
+    return json({ ok: true, paused: next.paused });
+  }
+
+  if (route === "creds") {
+    const user = String(body.user ?? "").trim();
+    const password = String(body.password ?? "");
+    if (!user || !password || user.length > 100 || password.length > 200) {
+      return json({ ok: false, error: "Nhập đủ số điện thoại và mật khẩu Entrade" }, 400);
+    }
+    // Thử đăng nhập bằng tài khoản mới TRƯỚC khi lưu, để khách biết ngay có đúng không.
+    await clearSessions(kv);
+    const eff = { ...(await effectiveEnv(kv, env, settings)), ENTRADE_USER: user, ENTRADE_PASSWORD: password };
+    try {
+      await makeClient(eff).investorId();
+    } catch (e) {
+      return json({ ok: false, error: errMsg(e) }, 400);
+    }
+    await saveCreds(kv, env.ADMIN_KEY, user, password);
+    return json({ ok: true, credsUser: mask(user) });
+  }
+
+  if (route === "test-login") {
+    const creds = await loadCreds(kv, env);
+    if (!creds) return json({ ok: false, error: "Chưa nhập tài khoản Entrade" }, 400);
+    await clearSessions(kv);
+    try {
+      const loans = await makeClient(await effectiveEnv(kv, env, settings)).listLoans();
+      return json({ ok: true, mode: modeOf(env, settings), loans: loans.map((l) => String(l.name ?? l.id)) });
+    } catch (e) {
+      return json({ ok: false, error: errMsg(e) }, 502);
+    }
+  }
+
+  if (route === "mode") {
+    if (body.mode === "demo") {
+      await saveSettings(kv, { mode: "demo" });
+      return json({ ok: true, mode: "demo" });
+    }
+    if (body.mode !== "real") return json({ ok: false, error: "Chế độ không hợp lệ" }, 400);
+    if (body.confirm !== "TIEN THAT") return json({ ok: false, error: "Chưa gõ đúng chữ xác nhận TIEN THAT" }, 400);
+    if (!(await keysMatch(body.password ?? "", env.ADMIN_KEY))) return json({ ok: false, error: "Sai mật khẩu quản trị" }, 401);
+    await saveSettings(kv, { mode: "real" });
+    return json({ ok: true, mode: "real" });
+  }
+
+  if (route === "test-order") {
+    if (modeOf(env, settings) !== "demo") {
+      return json({ ok: false, error: "Lệnh thử chỉ chạy ở chế độ demo. Hãy chuyển về demo trước." }, 400);
+    }
+    const side = body.side === "sell" ? "NS" : "NB";
+    try {
+      const client = makeClient(await effectiveEnv(kv, env, settings));
+      if (!client.demo) return json({ ok: false, error: "Lệnh thử chỉ chạy ở chế độ demo" }, 400);
+      const sym = await client.resolveSymbol(String(body.symbol || "VN30F1M"), { fresh: true });
+      if (!sym.marketPrice) return json({ ok: false, error: "Chưa lấy được giá thị trường để đặt lệnh thử" }, 502);
+      // Đặt xa giá thị trường để lệnh nằm chờ rồi hủy ngay, không để lại lệnh hay vị thế trong tài khoản demo.
+      const price = Math.round(sym.marketPrice * (side === "NB" ? 0.95 : 1.05) * 10) / 10;
+      const placed = await executeRequest(client, {
+        action: "order",
+        symbol: sym.type || sym.symbol,
+        side,
+        orderType: "LO",
+        price,
+        volume: 1,
+        closeOpposite: false,
+      });
+      let cancelled = false;
+      if (placed.orderId) {
+        await client.cancelOrder(placed.orderId);
+        cancelled = true;
+      }
+      return json({ ok: true, mode: "demo", symbol: placed.symbol, side, price, orderId: placed.orderId, cancelled });
+    } catch (e) {
+      return json({ ok: false, error: errMsg(e) }, 502);
+    }
+  }
+
+  if (route === "regen-key") {
+    if (env.WEBHOOK_KEY) return json({ ok: false, error: "Khóa webhook đang đặt bằng secret WEBHOOK_KEY của Cloudflare, hãy đổi ở đó" }, 400);
+    const key = randomKey(32);
+    await saveSettings(kv, { webhookKey: key });
+    return json({ ok: true, webhookKey: key });
+  }
+
+  return json({ ok: false, error: "Không có thao tác này" }, 404);
+}
+
+export { webhookKeyOf };

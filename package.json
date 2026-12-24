@@ -4,5 +4,21 @@
   "type": "module",
   "scripts": {
     "test": "node --test"
+  },
+  "cloudflare": {
+    "bindings": {
+      "ADMIN_KEY": {
+        "description": "Mật khẩu đăng nhập trang quản trị của bot. Tự nghĩ một chuỗi ngẫu nhiên dài (từ 12 ký tự, nên 24 trở lên, chỉ chữ và số) và LƯU LẠI ở nơi an toàn. Sau khi cài xong, mở địa chỉ Worker để đăng nhập, nhập tài khoản Entrade và làm theo hướng dẫn trên trang."
+      },
+      "MODE": {
+        "description": "Giữ nguyên demo (giả lập, không dùng tiền thật). Chỉ đổi sang tiền thật trên trang quản trị khi đã thử kỹ."
+      },
+      "MAX_VOLUME": {
+        "description": "Khối lượng tối đa cho mỗi lệnh (chốt chặn khi cảnh báo nhập nhầm số lớn)."
+      },
+      "DEDUPE_SECONDS": {
+        "description": "Số giây bỏ qua lệnh gửi lại có cùng id (mặc định 60)."
+      }
+    }
   }
 }

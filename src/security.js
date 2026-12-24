@@ -27,9 +27,11 @@ export async function fingerprint(value) {
  * Trả true nếu yêu cầu này đã thấy trong `ttlSeconds` giây gần đây (và bỏ qua); nếu chưa thì ghi nhớ.
  * KV không có thao tác nguyên tử nên hai yêu cầu đến cùng một mili-giây vẫn có thể lọt; đủ cho TradingView gửi lại.
  */
-export async function seenRecently(kv, fp, ttlSeconds = 120) {
+export async function seenRecently(kv, fp, ttlSeconds = 60, now = Date.now()) {
   const key = `dedupe:${fp}`;
-  if (await kv.get(key)) return true;
-  await kv.put(key, "1", { expirationTtl: Math.max(60, ttlSeconds) });
+  const last = Number(await kv.get(key));
+  // KV chỉ cho hết hạn tối thiểu 60 giây, nên lưu thời điểm và tự so để cho phép cửa sổ ngắn hơn.
+  if (last && now - last < ttlSeconds * 1000) return true;
+  await kv.put(key, String(now), { expirationTtl: 60 });
   return false;
 }

@@ -1,0 +1,196 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { decryptJson, encryptJson, makeSession, randomKey, verifySession } from "../src/crypto.js";
+import { handleAdmin } from "../src/admin.js";
+import { handleTrade } from "../src/index.js";
+import { getSettings, loadCreds } from "../src/settings.js";
+
+const makeKv = () => {
+  const m = new Map();
+  return {
+    m,
+    get: async (k, type) => {
+      const v = m.get(k);
+      if (v === undefined) return null;
+      return type === "json" ? JSON.parse(v) : v;
+    },
+    put: async (k, v) => void m.set(k, v),
+    delete: async (k) => void m.delete(k),
+  };
+};
+
+const ADMIN = "admin-key-12345678";
+const env = (extra = {}) => ({ ADMIN_KEY: ADMIN, STATE: makeKv(), ...extra });
+
+const fakeClient = (over = {}) => {
+  const calls = [];
+  return {
+    calls,
+    demo: true,
+    investorId: async () => 777,
+    listLoans: async () => [{ id: 9, name: "Gói 9" }],
+    resolveSymbol: async () => ({ symbol: "41I1G9000", type: "VN30F1M", marketPrice: 1600 }),
+    loanFor: async () => ({ id: 9 }),
+    listDeals: async () => [],
+    listOrders: async () => [],
+    placeOrder: async (o) => (calls.push(["place", o]), { id: 55 }),
+    cancelOrder: async (id) => void calls.push(["cancel", id]),
+    ...over,
+  };
+};
+
+const call = (e, path, { method = "GET", body, cookie, headers = {}, deps } = {}) => {
+  const h = { ...headers };
+  if (method === "POST") h["x-requested-with"] = "admin";
+  if (cookie) h.cookie = cookie;
+  const req = new Request(`https://bot.example${path}`, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+  return handleAdmin(req, e, { waitUntil() {} }, deps);
+};
+
+const login = async (e, password = ADMIN) => {
+  const res = await call(e, "/admin/api/login", { method: "POST", body: { password } });
+  const cookie = (res.headers.get("set-cookie") ?? "").split(";")[0];
+  return { res, cookie };
+};
+
+test("crypto: mã hóa khứ hồi, sai khóa trả null, phiên hết hạn/bị sửa thì từ chối", async () => {
+  const blob = await encryptJson("khoa-1", { user: "a", password: "b" });
+  assert.ok(!blob.includes("password"));
+  assert.deepEqual(await decryptJson("khoa-1", blob), { user: "a", password: "b" });
+  assert.equal(await decryptJson("khoa-2", blob), null);
+  const tok = await makeSession("k", 1000, 5000);
+  assert.equal(await verifySession("k", tok, 2000), true);
+  assert.equal(await verifySession("k", tok, 7000), false);
+  assert.equal(await verifySession("khac", tok, 2000), false);
+  assert.equal(await verifySession("k", tok.replace(/.$/, tok.endsWith("0") ? "1" : "0"), 2000), false);
+  assert.match(randomKey(32), /^[A-Za-z0-9]{32}$/);
+});
+
+test("admin: chưa đặt ADMIN_KEY thì trang bị khóa", async () => {
+  const res = await call(env({ ADMIN_KEY: undefined }), "/admin");
+  assert.equal(res.status, 503);
+  const short = await call(env({ ADMIN_KEY: "ngan" }), "/admin");
+  assert.equal(short.status, 503);
+});
+
+test("admin: trang chính mở được, có CSP, và không cần đăng nhập để xem khung", async () => {
+  const res = await call(env(), "/admin");
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-security-policy"), /default-src 'none'/);
+  assert.match(await res.text(), /Bot Entrade/);
+});
+
+test("admin: sai mật khẩu 401, quá 5 lần thì 429, đúng thì có cookie HttpOnly", async () => {
+  const e = env();
+  for (let i = 0; i < 5; i++) assert.equal((await login(e, "sai")).res.status, 401);
+  assert.equal((await login(e, "sai")).res.status, 429);
+  assert.equal((await login(e, ADMIN)).res.status, 429); // đang bị khóa, kể cả đúng
+  const ok = await login(env());
+  assert.equal(ok.res.status, 200);
+  assert.match(ok.res.headers.get("set-cookie"), /HttpOnly/);
+  assert.match(ok.res.headers.get("set-cookie"), /SameSite=Strict/);
+});
+
+test("admin: chưa đăng nhập thì 401; POST thiếu header X-Requested-With thì 403", async () => {
+  const e = env();
+  assert.equal((await call(e, "/admin/api/state")).status, 401);
+  const noHeader = await handleAdmin(new Request("https://bot.example/admin/api/pause", { method: "POST", body: "{}" }), e, {});
+  assert.equal(noHeader.status, 403);
+  assert.equal((await call(e, "/admin/api/pause", { method: "POST", body: { paused: true }, cookie: "bot_session=gia" })).status, 401);
+});
+
+test("admin: state tự sinh khóa webhook và webhook dùng khóa đó; tạm dừng thì 423", async () => {
+  const e = env();
+  const { cookie } = await login(e);
+  const st = await (await call(e, "/admin/api/state", { cookie })).json();
+  assert.match(st.webhookKey, /^[A-Za-z0-9]{32}$/);
+  assert.equal(st.mode, "demo");
+  assert.equal(st.hasCreds, false);
+
+  const client = fakeClient();
+  const hook = (key) => new Request(`https://bot.example/trade/${key}?wait=1`, { method: "POST", body: JSON.stringify({ symbol: "VN30F1M", side: "buy", type: "MTL", volume: 1 }) });
+  assert.equal((await handleTrade(hook("sai"), e, { waitUntil() {} }, { client })).status, 401);
+  const good = await handleTrade(hook(st.webhookKey), e, { waitUntil() {} }, { client });
+  assert.equal(good.status, 200);
+  assert.equal(client.calls.length, 1);
+
+  await call(e, "/admin/api/pause", { method: "POST", body: { paused: true }, cookie });
+  const paused = await handleTrade(hook(st.webhookKey), e, { waitUntil() {} }, { client });
+  assert.equal(paused.status, 423);
+  assert.equal(client.calls.length, 1);
+
+  const after = await (await call(e, "/admin/api/state", { cookie })).json();
+  assert.equal(after.events.length, 1); // lịch sử ghi đúng một lệnh đã chạy
+  assert.equal(after.events[0].ok, true);
+});
+
+test("admin: secret WEBHOOK_KEY thắng khóa tự sinh và không đổi được trên web", async () => {
+  const e = env({ WEBHOOK_KEY: "khoa-secret-dai-dai" });
+  const { cookie } = await login(e);
+  const st = await (await call(e, "/admin/api/state", { cookie })).json();
+  assert.equal(st.webhookKey, "khoa-secret-dai-dai");
+  assert.equal(st.keyFromSecret, true);
+  assert.equal((await call(e, "/admin/api/regen-key", { method: "POST", body: {}, cookie })).status, 400);
+});
+
+test("admin: lưu tài khoản chỉ khi đăng nhập thử thành công; lưu dạng mã hóa; không lộ mật khẩu", async () => {
+  const e = env();
+  const { cookie } = await login(e);
+  const bad = fakeClient({ investorId: async () => { throw new Error("Đăng nhập Entrade lỗi (HTTP 401)"); } });
+  const r1 = await call(e, "/admin/api/creds", { method: "POST", body: { user: "0900000000", password: "MatKhauBiMat" }, cookie, deps: { client: bad } });
+  assert.equal(r1.status, 400);
+  assert.equal(await loadCreds(e.STATE, e), null);
+
+  const r2 = await call(e, "/admin/api/creds", { method: "POST", body: { user: "0900000000", password: "MatKhauBiMat" }, cookie, deps: { client: fakeClient() } });
+  assert.equal(r2.status, 200);
+  const stored = [...e.STATE.m.values()].join("|");
+  assert.ok(!stored.includes("MatKhauBiMat"), "mật khẩu không được nằm dạng thường trong kho");
+  assert.deepEqual(await loadCreds(e.STATE, e), { user: "0900000000", password: "MatKhauBiMat", source: "admin" });
+
+  const st = await call(e, "/admin/api/state", { cookie });
+  const text = await st.text();
+  assert.ok(!text.includes("MatKhauBiMat"));
+  assert.match(text, /"hasCreds":true/);
+  assert.match(text, /"credsUser":"090/);
+  assert.ok(!text.includes("0900000000"), "số điện thoại chỉ hiện dạng che");
+});
+
+test("admin: kiểm tra lại tài khoản trả danh sách gói vay", async () => {
+  const e = env({ ENTRADE_USER: "0900000000", ENTRADE_PASSWORD: "x" });
+  const { cookie } = await login(e);
+  const res = await call(e, "/admin/api/test-login", { method: "POST", body: {}, cookie, deps: { client: fakeClient() } });
+  assert.deepEqual((await res.json()).loans, ["Gói 9"]);
+  // chưa có tài khoản nào thì báo rõ, không gọi Entrade
+  const e2 = env();
+  const none = await call(e2, "/admin/api/test-login", { method: "POST", body: {}, cookie: (await login(e2)).cookie, deps: { client: fakeClient() } });
+  assert.equal(none.status, 400);
+});
+
+test("admin: lệnh thử ở demo đặt xa giá rồi hủy ngay; ở real thì từ chối", async () => {
+  const e = env();
+  const { cookie } = await login(e);
+  const client = fakeClient();
+  const r = await (await call(e, "/admin/api/test-order", { method: "POST", body: { side: "buy" }, cookie, deps: { client } })).json();
+  assert.equal(r.ok, true);
+  assert.equal(r.cancelled, true);
+  assert.equal(r.price, 1520); // 1600 * 0.95
+  assert.deepEqual(client.calls.map((c) => c[0]), ["place", "cancel"]);
+
+  await call(e, "/admin/api/mode", { method: "POST", body: { mode: "real", confirm: "TIEN THAT", password: ADMIN }, cookie });
+  const refused = await call(e, "/admin/api/test-order", { method: "POST", body: { side: "buy" }, cookie, deps: { client: fakeClient() } });
+  assert.equal(refused.status, 400);
+});
+
+test("admin: chuyển sang tiền thật cần đúng chữ xác nhận và mật khẩu quản trị", async () => {
+  const e = env();
+  const { cookie } = await login(e);
+  const go = (body) => call(e, "/admin/api/mode", { method: "POST", body, cookie });
+  assert.equal((await go({ mode: "real" })).status, 400);
+  assert.equal((await go({ mode: "real", confirm: "tien that", password: ADMIN })).status, 400);
+  assert.equal((await go({ mode: "real", confirm: "TIEN THAT", password: "sai" })).status, 401);
+  assert.equal((await getSettings(e.STATE)).mode, null);
+  assert.equal((await go({ mode: "real", confirm: "TIEN THAT", password: ADMIN })).status, 200);
+  assert.equal((await getSettings(e.STATE)).mode, "real");
+  assert.equal((await go({ mode: "demo" })).status, 200); // về demo thì không cần xác nhận
+  assert.equal((await getSettings(e.STATE)).mode, "demo");
+});

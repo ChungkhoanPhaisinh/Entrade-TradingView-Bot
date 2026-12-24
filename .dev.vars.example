@@ -1,0 +1,3 @@
+# Mật khẩu để đăng nhập trang quản trị /admin. Dùng một chuỗi ngẫu nhiên DÀI (từ 12 ký tự, nên 24 trở lên).
+# Tài khoản Entrade được nhập sau, ngay trên trang quản trị, không cần điền ở đây.
+ADMIN_KEY=thay-bang-chuoi-ngau-nhien-dai

@@ -194,3 +194,33 @@ test("admin: chuyển sang tiền thật cần đúng chữ xác nhận và mậ
   assert.equal((await go({ mode: "demo" })).status, 200); // về demo thì không cần xác nhận
   assert.equal((await getSettings(e.STATE)).mode, "demo");
 });
+
+test("admin: hủy lệnh thử lỗi (ATO) vẫn báo đặt thành công nhưng chưa hủy", async () => {
+  const e = env();
+  const { cookie } = await login(e);
+  const client = fakeClient({ cancelOrder: async () => { throw new Error("Hủy lệnh lỗi (HTTP 400): ATO"); } });
+  const r = await (await call(e, "/admin/api/test-order", { method: "POST", body: { side: "buy" }, cookie, deps: { client } })).json();
+  assert.equal(r.ok, true);
+  assert.equal(r.cancelled, false);
+  assert.match(r.cancelError, /ATO/);
+  assert.equal(r.orderId, 55);
+});
+
+test("admin: thử gọi mẫu webhook chạy như TradingView, chỉ ở demo và có ghi lịch sử", async () => {
+  const e = env();
+  const { cookie } = await login(e);
+  const client = fakeClient();
+  const payload = '{\n  "symbol": "VN30F1M",\n  "side": "buy",\n  "type": "MTL",\n  "volume": 1\n}';
+  const r = await (await call(e, "/admin/api/test-payload", { method: "POST", body: { payload }, cookie, deps: { client } })).json();
+  assert.equal(r.ok, true);
+  assert.equal(r.side, "NB");
+  assert.equal(client.calls[0][0], "place");
+  const bad = await call(e, "/admin/api/test-payload", { method: "POST", body: { payload: "{hỏng" }, cookie, deps: { client } });
+  assert.equal(bad.status, 400);
+  const st = await (await call(e, "/admin/api/state", { cookie })).json();
+  assert.equal(st.events.length, 1);
+
+  await call(e, "/admin/api/mode", { method: "POST", body: { mode: "real", confirm: "TIEN THAT", password: ADMIN }, cookie });
+  const refused = await call(e, "/admin/api/test-payload", { method: "POST", body: { payload }, cookie, deps: { client: fakeClient() } });
+  assert.equal(refused.status, 400);
+});

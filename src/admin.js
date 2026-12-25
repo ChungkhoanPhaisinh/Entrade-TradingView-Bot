@@ -7,7 +7,9 @@ import { keysMatch } from "./security.js";
 import { createEntradeClient } from "./entrade.js";
 import { executeRequest } from "./trade.js";
 import { PAGE_HTML } from "./admin_page.js";
+import { collectFields, parseRequest } from "./params.js";
 import {
+  addEvent,
   clearSessions,
   effectiveEnv,
   ensureWebhookKey,
@@ -210,14 +212,59 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
         closeOpposite: false,
       });
       let cancelled = false;
+      let cancelError = "";
       if (placed.orderId) {
-        await client.cancelOrder(placed.orderId);
-        cancelled = true;
+        try {
+          await client.cancelOrder(placed.orderId);
+          cancelled = true;
+        } catch (e) {
+          // Lệnh đã đặt thành công nhưng chưa hủy được (ví dụ đang phiên ATO/ATC không cho hủy):
+          // báo rõ để khách tự hủy sau, không báo như thể cả lệnh thất bại.
+          cancelError = errMsg(e);
+        }
       }
-      return json({ ok: true, mode: "demo", symbol: placed.symbol, side, price, orderId: placed.orderId, cancelled });
+      return json({ ok: true, mode: "demo", symbol: placed.symbol, side, price, orderId: placed.orderId, cancelled, cancelError });
     } catch (e) {
       return json({ ok: false, error: errMsg(e) }, 502);
     }
+  }
+
+  // Thử gọi đúng nội dung một mẫu webhook (như TradingView sẽ gửi) nhưng chỉ ở demo.
+  // Khác "test-order": lệnh được đặt THẬT trên tài khoản demo (có thể khớp và tạo vị thế demo).
+  if (route === "test-payload") {
+    if (modeOf(env, settings) !== "demo") {
+      return json({ ok: false, error: "Thử mẫu chỉ chạy ở chế độ demo. Hãy chuyển về demo trước." }, 400);
+    }
+    const collected = collectFields("https://bot.invalid/", String(body.payload ?? ""));
+    if (collected.error) return json({ ok: false, error: collected.error }, 400);
+    const parsed = parseRequest(collected.fields, { maxVolume: Number(env.MAX_VOLUME) || 10 });
+    if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400);
+    let outcome;
+    try {
+      const client = makeClient(await effectiveEnv(kv, env, settings));
+      if (!client.demo) return json({ ok: false, error: "Thử mẫu chỉ chạy ở chế độ demo" }, 400);
+      outcome = { ok: true, ...(await executeRequest(client, parsed.value)) };
+    } catch (e) {
+      outcome = { ok: false, error: errMsg(e) };
+    }
+    try {
+      const v = parsed.value;
+      await addEvent(kv, {
+        t: new Date().toISOString(),
+        ok: outcome.ok,
+        action: outcome.action ?? v.action,
+        side: outcome.side ?? v.side ?? null,
+        symbol: outcome.symbol ?? v.symbol,
+        volume: outcome.volume ?? v.volume ?? null,
+        price: outcome.price ?? v.price ?? null,
+        mode: outcome.mode ?? null,
+        orderId: outcome.orderId ?? null,
+        error: outcome.error ?? null,
+      });
+    } catch {
+      /* không để việc ghi lịch sử làm hỏng kết quả */
+    }
+    return json(outcome, outcome.ok ? 200 : 502);
   }
 
   if (route === "regen-key") {

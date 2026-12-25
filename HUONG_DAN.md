@@ -47,6 +47,30 @@ Mặc định bot ở chế độ **demo**. Chỉ chuyển sau khi demo chạy �
 2. Ở chế độ tiền thật, mọi cảnh báo TradingView đặt lệnh thật. Bắt đầu với khối lượng 1.
 3. Muốn quay lại demo: bấm một nút trong cùng mục.
 
+## Phần D. Cập nhật bot lên bản mới
+Khi có bản mới, trang quản trị hiện dải **"Có bản mới"** ở đầu trang (tab **Nâng cao**, mục **Cập nhật bot** cũng ghi số phiên bản bạn đang dùng). Cập nhật chỉ cần một nút bấm, không gõ lệnh:
+1. Mở repo bot trên GitHub của bạn (repo mà nút Deploy đã tạo trong tài khoản GitHub của bạn), vào tab **Actions**.
+2. Lần đầu GitHub có thể hỏi bật workflow: bấm **I understand my workflows, go ahead and enable them**.
+3. Chọn **Cập nhật bot** ở cột trái, bấm **Run workflow**, rồi bấm nút xanh **Run workflow**. Chờ dấu tích xanh (khoảng 30 giây).
+4. Cloudflare tự build lại bot sau 1 đến 2 phút. Tải lại trang quản trị để thấy số phiên bản mới.
+
+Tài khoản Entrade, khóa webhook, mật khẩu quản trị, giới hạn và nhật ký **không mất** vì nằm trong kho dữ liệu của Cloudflare, không nằm trong mã nguồn. Bạn cũng không phải dán lại địa chỉ webhook vào TradingView.
+
+Muốn tắt việc tự báo bản mới: bỏ tích ở mục **Cập nhật bot** (bot chỉ đọc số phiên bản công khai trên GitHub, không gửi dữ liệu nào của bạn).
+
+**Nếu bạn cài từ bản cũ chưa có mục Actions "Cập nhật bot":** làm một lần bằng lệnh (cần cài sẵn Git), từ sau chỉ cần bấm nút. Chạy trong thư mục trống:
+```powershell
+git clone https://github.com/<tên-bạn>/<tên-repo-của-bạn> bot-cua-toi
+cd bot-cua-toi
+git remote add upstream https://github.com/ChungkhoanPhaisinh/Entrade-TradingView-Bot
+git fetch upstream
+git merge upstream/main --allow-unrelated-histories -X theirs -m "Cập nhật bot"
+git checkout HEAD^1 -- wrangler.toml
+git commit -m "Giữ wrangler.toml của Worker"
+git push origin main
+```
+Trước khi `push`, mở `wrangler.toml` và kiểm tra dòng `id = "..."` của kho dữ liệu còn nguyên (mất thì bot dùng kho trống).
+
 ## Nội dung cảnh báo (nếu tự viết)
 | Trường | Ý nghĩa |
 |---|---|

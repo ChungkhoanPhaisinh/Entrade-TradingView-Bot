@@ -148,6 +148,7 @@ export const PAGE_HTML = String.raw`<!doctype html>
   </div></div>
 
   <div class="wrap">
+    <div id="updBanner" class="card welcome hide"></div>
     <div id="welcome" class="card welcome hide">
       <h2>Bắt đầu nhanh: 3 bước</h2>
       <ol class="steps">
@@ -264,6 +265,16 @@ export const PAGE_HTML = String.raw`<!doctype html>
     </div>
 
     <div id="pane-adv" class="hide">
+      <div class="card" id="updCard">
+        <h2>Cập nhật bot</h2>
+        <div class="mute">Phiên bản đang dùng: <b id="verNow"></b> <span id="verLatest"></span></div>
+        <ol class="steps">
+          <li>Mở repo bot của bạn trên GitHub (nơi nút Deploy đã tạo ra), vào tab <b>Actions</b>.</li>
+          <li>Chọn <b>Cập nhật bot</b> ở cột trái, bấm <b>Run workflow</b>, rồi bấm nút xanh <b>Run workflow</b>.</li>
+          <li>Chờ 1–2 phút để Cloudflare build lại, rồi tải lại trang này. Tài khoản Entrade, khóa webhook và nhật ký vẫn còn nguyên.</li>
+        </ol>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="chkUpd" onchange="setUpdCheck()" style="width:auto"> Tự báo khi có bản mới (chỉ đọc số phiên bản công khai trên GitHub, không gửi dữ liệu của bạn)</label>
+      </div>
       <div class="card" id="pwCard">
         <h2>Mật khẩu quản trị</h2>
         <div class="mute">Đổi mật khẩu không ảnh hưởng tài khoản Entrade đã lưu.</div>
@@ -334,6 +345,24 @@ function doSetup() {
     if (d.ok) { $('sp1').value = ''; $('sp2').value = ''; say('setupMsg', ''); loadState(); } else say('setupMsg', d.error, false);
   });
 }
+var verChecked = false;
+function checkVersion() {
+  api('version', {}).then(function (d) {
+    if (!d.ok) return;
+    $('verNow').textContent = d.current;
+    $('verLatest').textContent = d.latest ? (d.newer ? ' (đã có bản ' + d.latest + ')' : ' (mới nhất)') : '';
+    var b = $('updBanner');
+    if (d.newer) {
+      b.className = 'card welcome';
+      b.textContent = '';
+      b.appendChild(el('b', '', 'Có bản mới ' + d.latest + ' (bạn đang dùng ' + d.current + '). '));
+      b.appendChild(document.createTextNode('Vào tab Nâng cao, mục Cập nhật bot để xem cách cập nhật (chỉ một nút bấm trên GitHub).'));
+    } else b.className = 'card welcome hide';
+  });
+}
+function setUpdCheck() {
+  api('update-check', { enabled: $('chkUpd').checked }).then(function () { verChecked = false; loadState(); });
+}
 function doChangePw() {
   api('change-password', { current: $('pwOld').value, password: $('pwNew').value, confirm: $('pwNew2').value }).then(function (d) {
     if (d.ok) { $('pwOld').value = ''; $('pwNew').value = ''; $('pwNew2').value = ''; say('pwMsg', 'Đã đổi mật khẩu.', true); } else say('pwMsg', d.error, false);
@@ -357,6 +386,8 @@ function doLogout() { api('logout', {}).then(function () { S = null; show(false)
 function render() {
   var real = S.mode === 'real';
   $('welcome').className = 'card welcome' + (S.hasCreds ? ' hide' : '');
+  $('verNow').textContent = S.version; $('chkUpd').checked = S.checkUpdates;
+  if (!verChecked) { verChecked = true; checkVersion(); }
   $('pwCard').className = 'card' + (S.canChangePassword ? '' : ' hide');
   $('badgeMode').textContent = real ? 'TIỀN THẬT' : 'DEMO (giả lập)';
   $('badgeMode').className = 'badge ' + (real ? 'b-real' : 'b-demo');

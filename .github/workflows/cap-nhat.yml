@@ -1,0 +1,19 @@
+name: Cập nhật bot
+# Bấm Actions > "Cập nhật bot" > Run workflow để kéo bản mới từ repo gốc. Dữ liệu (tài khoản Entrade, khóa, nhật ký) nằm trong
+# kho KV của Cloudflare nên không bị mất. Cloudflare tự build lại sau khi repo được cập nhật.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Kéo bản mới từ repo gốc
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash scripts/cap-nhat.sh https://github.com/ChungkhoanPhaisinh/Entrade-TradingView-Bot.git

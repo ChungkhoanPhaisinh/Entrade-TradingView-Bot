@@ -7,6 +7,7 @@ import { keysMatch } from "./security.js";
 import { createEntradeClient } from "./entrade.js";
 import { executeRequest } from "./trade.js";
 import { PAGE_HTML } from "./admin_page.js";
+import { compareVersions, latestVersion, UPSTREAM_REPO, VERSION } from "./version.js";
 import { collectFields, parseRequest } from "./params.js";
 import {
   addEvent,
@@ -168,6 +169,9 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
       ...limitsOf(env, settings),
       limitRanges: LIMIT_RANGES,
       canChangePassword: !legacy,
+      version: VERSION,
+      checkUpdates: settings.checkUpdates !== false,
+      upstreamRepo: UPSTREAM_REPO,
       minPassword: MIN_PASSWORD,
       eventsMax: MAX_EVENTS,
       events: await getEvents(kv),
@@ -234,6 +238,16 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     if (pw !== String(body.confirm ?? "")) return json({ ok: false, error: "Hai lần nhập mật khẩu mới chưa giống nhau" }, 400);
     await changePassword(kv, auth, pw);
     return json({ ok: true });
+  }
+
+  // Kiểm tra có bản mới không (chỉ đọc số phiên bản công khai ở repo gốc; khách có thể tắt).
+  if (route === "version") {
+    const latest = settings.checkUpdates === false ? null : await latestVersion(kv, deps.fetch ?? fetch);
+    return json({ ok: true, current: VERSION, latest, newer: !!latest && compareVersions(latest, VERSION) > 0 });
+  }
+  if (route === "update-check") {
+    await saveSettings(kv, { checkUpdates: body.enabled !== false });
+    return json({ ok: true, checkUpdates: body.enabled !== false });
   }
 
   if (route === "pause") {

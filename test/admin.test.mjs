@@ -325,3 +325,28 @@ test("admin: nhật ký lưu tối đa 200 mục, dọn theo số ngày hoặc x
   assert.equal(st.events[0].symbol, "S204");
   assert.equal(st.eventsMax, 200);
 });
+
+test("admin: báo có bản mới khi repo gốc có số cao hơn, nhớ kết quả, và tắt được", async () => {
+  const e = env();
+  const { cookie } = await login(e);
+  let hits = 0;
+  const fetchFn = async () => (hits++, { ok: true, text: async () => 'export const VERSION = "9.0.0";' });
+  const get = async () => (await call(e, "/admin/api/version", { method: "POST", body: {}, cookie, deps: { fetch: fetchFn } })).json();
+  const a = await get();
+  assert.equal(a.newer, true);
+  assert.equal(a.latest, "9.0.0");
+  await get();
+  assert.equal(hits, 1); // dùng bản đã nhớ, không gọi GitHub lại
+  await call(e, "/admin/api/update-check", { method: "POST", body: { enabled: false }, cookie });
+  const off = await get();
+  assert.equal(off.latest, null);
+  assert.equal(off.newer, false);
+  const broken = env();
+  const c2 = (await login(broken)).cookie;
+  const r = await (await call(broken, "/admin/api/version", { method: "POST", body: {}, cookie: c2, deps: { fetch: async () => { throw new Error("x"); } } })).json();
+  assert.equal(r.ok, true);
+  assert.equal(r.latest, null);
+  const { compareVersions } = await import("../src/version.js");
+  assert.ok(compareVersions("1.10.0", "1.9.0") > 0);
+  assert.equal(compareVersions("1.1.0", "1.1"), 0);
+});

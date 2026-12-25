@@ -10,7 +10,7 @@ export const MAX_EVENTS = 200; // nhật ký đầy thì mục cũ nhất tự b
 
 export async function getSettings(kv) {
   const s = await kv.get(SETTINGS_KEY, "json");
-  return { paused: false, mode: null, webhookKey: null, maxVolume: null, dedupeSeconds: null, checkUpdates: true, maxGroup: null, groups: [], ...(s ?? {}) };
+  return { paused: false, mode: null, webhookKey: null, maxVolume: null, dedupeSeconds: null, checkUpdates: true, preLogin: false, maxGroup: null, groups: [], ...(s ?? {}) };
 }
 
 export async function saveSettings(kv, patch) {

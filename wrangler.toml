@@ -18,5 +18,10 @@ DEDUPE_SECONDS = "60"
 [[kv_namespaces]]
 binding = "STATE"
 
+# Đăng nhập sẵn trước phiên giao dịch: 01:30 UTC = 8h30 giờ Việt Nam, thứ Hai đến thứ Sáu.
+# Chỉ có tác dụng khi khách bật ô tương ứng ở tab Nâng cao; không bật thì lịch này không làm gì.
+[triggers]
+crons = ["30 1 * * 1-5"]
+
 [observability]
 enabled = true

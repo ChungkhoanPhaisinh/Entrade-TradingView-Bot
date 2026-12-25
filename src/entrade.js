@@ -47,11 +47,27 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
   // Một số API Avatar trả HTTP 200 nhưng nội dung có "status": 400 (ví dụ bot không tồn tại): coi là lỗi.
   const bodyFailed = (r) => typeof r.data?.status === "number" && r.data.status >= 400;
 
-  async function call(method, url, { token, body } = {}) {
+  // Entrade chậm hoặc không phản hồi thì báo lỗi rõ ràng thay vì treo. Chỉ tự thử lại các lệnh ĐỌC (GET) và đăng nhập,
+  // không bao giờ tự thử lại lệnh đặt/hủy/đóng, để không tạo lệnh trùng.
+  const TIMEOUT_MS = 15000;
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function call(method, url, { token, body, retry = method === "GET" } = {}) {
     const headers = { "User-Agent": USER_AGENT, "x-channel": "I", channel: "I", Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json; charset=utf-8";
     if (token) headers.Authorization = `Bearer ${token}`;
-    const res = await doFetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    let res;
+    for (let attempt = 0; ; attempt++) {
+      const last = attempt >= (retry ? 1 : 0);
+      try {
+        res = await doFetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS) });
+      } catch (e) {
+        if (!last) { await pause(300); continue; }
+        const slow = e?.name === "TimeoutError" || e?.name === "AbortError";
+        throw new EntradeError(slow ? `Entrade không phản hồi sau ${TIMEOUT_MS / 1000} giây` : "Không kết nối được tới Entrade", 0);
+      }
+      if (res.status >= 502 && res.status <= 504 && !last) { await pause(300); continue; }
+      break;
+    }
     let data = null;
     try {
       data = await res.json();
@@ -66,7 +82,7 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
 
   async function login() {
     if (!env.ENTRADE_USER || !env.ENTRADE_PASSWORD) throw new EntradeError("Chưa đặt secret ENTRADE_USER / ENTRADE_PASSWORD", 500);
-    const r = await call("POST", AUTH_URL, { body: { username: env.ENTRADE_USER, password: env.ENTRADE_PASSWORD } });
+    const r = await call("POST", AUTH_URL, { retry: true, body: { username: env.ENTRADE_USER, password: env.ENTRADE_PASSWORD } });
     if (!r.ok || !r.data?.token) throw fail("Đăng nhập Entrade", r);
     return r.data.token;
   }
@@ -146,7 +162,14 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
     resolveSymbol,
     loanFor,
     placeOrder: async (order) => {
-      const r = await authed("POST", () => `${base}/derivative/orders`, order);
+      let r;
+      try {
+        r = await authed("POST", () => `${base}/derivative/orders`, order);
+      } catch (e) {
+        // Mất kết nối giữa chừng: lệnh có thể đã tới sàn. Nói rõ để khách kiểm tra thay vì đặt lại.
+        if (e instanceof EntradeError && e.status === 0) e.message += ". Chưa rõ lệnh đã được đặt chưa: hãy kiểm tra tab Theo dõi trước khi đặt lại";
+        throw e;
+      }
       if (!r.ok) throw fail("Đặt lệnh", r);
       return r.data;
     },

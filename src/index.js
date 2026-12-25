@@ -10,6 +10,7 @@ import { fingerprint, keysMatch, seenRecently } from "./security.js";
 import { createEntradeClient } from "./entrade.js";
 import { executeRequest } from "./trade.js";
 import { handleAdmin } from "./admin.js";
+import { runPreLogin } from "./prelogin.js";
 import { envFor, loadAccounts, resolveTargets } from "./accounts.js";
 import { addEvent, effectiveEnv, getSettings, limitsOf, modeOf, webhookKeyOf, withAdminSecret } from "./settings.js";
 
@@ -93,6 +94,11 @@ export async function handleTrade(request, env, ctx, deps = {}) {
         price: outcome.price ?? v.price ?? null,
         mode: outcome.mode ?? null,
         orderId: outcome.orderId ?? null,
+        orderType: outcome.orderType ?? v.orderType ?? null,
+        closedDeals: outcome.closedDeals ?? null,
+        cancelledOrders: outcome.cancelledOrders ?? null,
+        closeOpposite: v.closeOpposite ? true : null,
+        alertId: v.id ?? null,
         account: account.name,
         error: outcome.error ?? null,
       });
@@ -131,5 +137,9 @@ export default {
       return handleTrade(request, env, ctx);
     }
     return json({ ok: false, error: "Không có địa chỉ này" }, 404);
+  },
+  // Cron Trigger (wrangler.toml): 8h30 sáng giờ Việt Nam các ngày trong tuần. Chỉ làm gì khi khách bật "đăng nhập sẵn".
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(runPreLogin(env).catch(() => {}));
   },
 };

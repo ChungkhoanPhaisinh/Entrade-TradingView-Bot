@@ -1,5 +1,5 @@
 // Số phiên bản của bot. Khi phát hành bản mới, tăng số này (trang quản trị của khách sẽ báo "có bản mới").
-export const VERSION = "1.2.1";
+export const VERSION = "1.3.0";
 export const UPSTREAM_RAW = "https://raw.githubusercontent.com/ChungkhoanPhaisinh/Entrade-TradingView-Bot/main/src/version.js";
 export const UPSTREAM_REPO = "https://github.com/ChungkhoanPhaisinh/Entrade-TradingView-Bot";
 

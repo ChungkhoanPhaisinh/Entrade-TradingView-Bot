@@ -84,7 +84,7 @@ Chỉ đọc, không đặt lệnh. Có ô chọn tài khoản ở đầu thẻ.
 ![Tab Theo dõi](images/07-theo-doi.png)
 
 - **Tài sản:** tài sản ròng (NAV), tiền khả dụng, ký quỹ đang dùng, lãi/lỗ đã chốt trong ngày.
-- **Vị thế (deal):** các vị thế đang mở, giá vốn, giá hiện tại và lãi/lỗ tạm tính.
+- **Vị thế (deal):** mỗi vị thế một thẻ: mua/bán (Long/Short), mã hợp đồng, lãi/lỗ chưa chốt (đã trừ phí, thuế) kèm % so với tiền cọc, giá vốn, giá hòa vốn, giá hiện tại, khối lượng mở/tổng, khối lượng đã chốt, tiền cọc, tỷ lệ cọc và phí thuế ước tính. Cuối danh sách có tổng lãi/lỗ các vị thế đang mở.
 - **Sổ lệnh gần đây:** lệnh mới nhất và trạng thái (đã khớp, chờ khớp, từ chối...).
 - **Làm mới** để tải lại.
 
@@ -113,9 +113,10 @@ Quản lý **bot Avatar của Entrade** ngay trên trang này (chọn tài kho�
 
 ![Tab Avatar](images/09-avatar.png)
 
-- **Danh sách bot:** tên chiến thuật, trạng thái (Đang chạy, Đã dừng, Đang dừng...), hạn mức lỗ, lãi/lỗ.
+- **Tóm tắt:** số bot đang chạy, tổng lãi/lỗ, tổng hạn mức lỗ. Có dải báo đang trong hay ngoài giờ 8h-16h (giờ dừng bot, rút tiền).
+- **Danh sách bot:** mỗi bot một thẻ gồm tên chiến thuật, trạng thái, lãi/lỗ cỡ lớn, thanh **đã dùng bao nhiêu % hạn mức lỗ** (xanh, vàng, đỏ), số tín hiệu, ngày chạy, tiểu khoản. Bot đang chạy xếp trước, bot đã dừng xếp sau.
 - **Dừng & đóng deal:** Avatar không tự đóng vị thế khi dừng, nên nút này đóng deal đang mở của bot (theo giá thị trường) rồi mới dừng. Entrade chỉ cho dừng bot và rút tiền **8h đến 16h** ngày giao dịch; ngoài giờ bot ở trạng thái "đang dừng", hãy thử lại sau.
-- **Nạp tiền / Rút tiền:** chuyển tiền giữa tiểu khoản chính và tiểu khoản của bot (chỉ bot của bạn, đúng môi trường hiện tại).
+- **Nạp tiền / Rút tiền:** bấm nút để mở khung nhập số tiền ngay trong thẻ (có nút chọn nhanh 1, 5, 10 triệu), rồi bấm Xác nhận. Chuyển tiền giữa tiểu khoản chính và tiểu khoản của bot (chỉ bot của bạn, đúng môi trường hiện tại).
 - **Chạy lại chiến thuật này:** chọn sẵn chiến thuật của bot cũ vào khung bên dưới.
 - **Chạy bot mới / triển khai lại:** chọn chiến thuật (đã tạo trên Entrade), nhập **hạn mức lỗ** và **số tiền nạp vào bot** (bot mới chưa có tiền, bot chuyển từ tiểu khoản chính sang), bấm **Chạy bot**.
 
@@ -129,12 +130,13 @@ Lưu ý quan trọng:
 ## 8. Tab Nhật ký bot
 ![Tab Nhật ký bot](images/10-nhat-ky.png)
 
-Mỗi tín hiệu bot nhận được là một dòng: việc đã làm, thời gian, **tài khoản**, chế độ, mã lệnh hoặc lý do lỗi (ví dụ "Không đủ sức mua"). Lọc theo **Hôm nay / 7 ngày / 30 ngày / Tất cả / Chỉ lỗi**. Mục **Dọn nhật ký** xóa nhật ký cũ hơn N ngày hoặc xóa hết khi đầy (không ảnh hưởng lệnh đã đặt trên Entrade). Nhật ký giữ tối đa 200 mục gần nhất.
+Đầu trang có số liệu tóm tắt (tín hiệu, thành công, lỗi, tổng mua/bán). Mỗi tín hiệu là một thẻ, nhóm theo ngày: nhãn **MUA** (xanh), **BÁN** (đỏ), **ĐÓNG**, **AVATAR**, **ĐĂNG NHẬP**; tiêu đề cho biết số hợp đồng và mã; thẻ nhỏ cho biết loại lệnh và giá (ví dụ "Giới hạn (LO) @ 1.312"), chế độ và **tài khoản**; dòng ghi chú cho biết mã lệnh, đã đóng bao nhiêu vị thế ngược chiều; lỗi hiện trong khung đỏ (ví dụ "Không đủ sức mua"). Bấm **Chi tiết** để xem đầy đủ, kể cả mã cảnh báo (`id`). Có thể lọc theo tài khoản. Lọc theo **Hôm nay / 7 ngày / 30 ngày / Tất cả / Chỉ lỗi**. Mục **Dọn nhật ký** xóa nhật ký cũ hơn N ngày hoặc xóa hết khi đầy (không ảnh hưởng lệnh đã đặt trên Entrade). Nhật ký giữ tối đa 200 mục gần nhất.
 
 ## 9. Tab Nâng cao
 ![Tab Nâng cao](images/11-nang-cao.png)
 
 - **Cập nhật bot:** cho biết phiên bản đang dùng và có bản mới không. Cập nhật bằng một nút trên GitHub (tab Actions, workflow **Cập nhật bot**, bấm **Run workflow**). Tài khoản, khóa webhook, mật khẩu và nhật ký **không mất**. Chi tiết: [HUONG_DAN.md, Phần D](../HUONG_DAN.md#phần-d-cập-nhật-bot-lên-bản-mới).
+- **Đăng nhập sẵn lúc 8h30** (từ bản 1.3.0, tùy chọn): token Entrade chỉ sống khoảng 8 giờ; bot vẫn tự đăng nhập khi cần, nhưng bật ô này thì bot đăng nhập trước các tài khoản lúc 8h30 sáng thứ Hai đến thứ Sáu để lệnh đầu tiên trong ngày nhanh hơn. Kết quả ghi ở Nhật ký bot.
 - **Mật khẩu quản trị:** đổi mật khẩu (không ảnh hưởng tài khoản Entrade đã lưu).
 - **Giới hạn an toàn:** trần khối lượng mỗi lệnh (mặc định 10), cửa sổ chống trùng khi cảnh báo có `id` (mặc định 60 giây), số tài khoản tối đa một nhóm (mặc định 5). Tín hiệu vượt giới hạn bị từ chối và ghi vào Nhật ký. Ở tiền thật, đổi giới hạn cần nhập lại mật khẩu.
 - **Chế độ tiền thật:** gõ `TIEN THAT` và nhập lại mật khẩu quản trị để chuyển. Chỉ chuyển sau khi demo đã chạy ổn định, và **bắt đầu với khối lượng 1**. Muốn quay lại demo, bấm nút trong cùng mục.

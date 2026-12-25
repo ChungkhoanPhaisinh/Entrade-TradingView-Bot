@@ -96,6 +96,9 @@ Tab **Avatar** cho xem và điều khiển bot Avatar của từng tài khoản 
 - Việc tạo hoặc sửa chiến thuật vẫn làm trên Entrade.
 - Hãy thử trên **demo** trước. Mỗi thao tác Avatar được ghi vào Nhật ký bot.
 
+## Đăng nhập sẵn lúc 8h30 (tùy chọn, từ bản 1.3.0)
+Token đăng nhập Entrade chỉ có hạn khoảng 8 giờ. Bot **tự đăng nhập lại khi cần**, nên bạn không phải làm gì; chỉ là cảnh báo đầu tiên mỗi sáng sẽ chậm hơn khoảng 1 giây. Nếu muốn lệnh đầu tiên nhanh hơn, vào tab **Nâng cao**, tích **Đăng nhập sẵn lúc 8h30 sáng các ngày trong tuần**. Cloudflare sẽ đánh thức bot lúc 8h30 (giờ Việt Nam, thứ Hai đến thứ Sáu) để đăng nhập sẵn mọi tài khoản; kết quả ghi vào **Nhật ký bot** (nếu mật khẩu Entrade đã đổi, bạn thấy lỗi ngay buổi sáng thay vì lúc có lệnh). Bot đang tạm dừng thì không đăng nhập sẵn. Tối đa 10 tài khoản mỗi lần (giới hạn gói miễn phí). Bản cài cũ cần cập nhật lên 1.3.0 mới có lịch này.
+
 ## Nội dung cảnh báo (nếu tự viết)
 | Trường | Ý nghĩa |
 |---|---|

@@ -182,6 +182,8 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
       canChangePassword: !legacy,
       version: VERSION,
       checkUpdates: settings.checkUpdates !== false,
+      preLogin: !!settings.preLogin,
+      cronLast: await kv.get("cron:last"),
       upstreamRepo: UPSTREAM_REPO,
       minPassword: MIN_PASSWORD,
       eventsMax: MAX_EVENTS,
@@ -209,7 +211,7 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
           pick(o, ["id", "createdDate", "symbol", "side", "orderType", "price", "quantity", "fillQuantity", "averagePrice", "orderStatus", "error"])
         ),
         deals: deals.map((d) =>
-          pick(d, ["id", "createdDate", "symbol", "side", "openQuantity", "closedQuantity", "averageCostPrice", "stockClosePrice", "positionUnrealizedProfit", "netProfit", "state", "status"])
+          pick(d, ["id", "createdDate", "symbol", "side", "openQuantity", "closedQuantity", "averageCostPrice", "stockClosePrice", "positionUnrealizedProfit", "netProfit", "state", "status", "breakEvenPrice", "secure", "unrealizedTotalTaxAndFee", "companySecureRate", "closedPositionFeeAmount"])
         ),
       });
     } catch (e) {
@@ -265,6 +267,11 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
   if (route === "update-check") {
     await saveSettings(kv, { checkUpdates: body.enabled !== false });
     return json({ ok: true, checkUpdates: body.enabled !== false });
+  }
+
+  if (route === "prelogin") {
+    await saveSettings(kv, { preLogin: body.enabled === true });
+    return json({ ok: true, preLogin: body.enabled === true });
   }
 
   if (route === "pause") {

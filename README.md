@@ -4,6 +4,7 @@ Bot nhận cảnh báo (webhook) từ **TradingView** và đặt lệnh **phái 
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/ChungkhoanPhaisinh/Entrade-TradingView-Bot)
 
+- **Từ bản 1.3.0:** tùy chọn đăng nhập sẵn lúc 8h30 sáng các ngày trong tuần (Cloudflare Cron Trigger).
 - **Từ bản 1.2.0:** nhiều tài khoản Entrade và nhóm tài khoản (chọn bằng `account`/`group` trong cảnh báo), quản lý bot **Avatar** (xem, dừng & đóng deal, chạy, nạp/rút tiền) ngay trên trang quản trị.
 - **Cài đặt và cách dùng (không cần gõ lệnh):** [HUONG_DAN.md](HUONG_DAN.md)
 - **Hướng dẫn sử dụng chi tiết, có hình từng màn hình:** [docs/HUONG_DAN_SU_DUNG.md](docs/HUONG_DAN_SU_DUNG.md)

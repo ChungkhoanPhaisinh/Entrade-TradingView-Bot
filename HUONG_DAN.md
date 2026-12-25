@@ -8,23 +8,30 @@ Bot nhận cảnh báo từ TradingView rồi đặt lệnh **phái sinh trên E
 
 1. Mở trang GitHub của bot và bấm nút **Deploy to Cloudflare**.
 2. Đăng nhập (hoặc tạo) tài khoản Cloudflare miễn phí và cho phép kết nối GitHub nếu được hỏi.
-3. Form hiện ra chỉ cần **một thứ bắt buộc**: `ADMIN_KEY`, là mật khẩu để vào trang quản trị.
-   - Tự nghĩ một chuỗi ngẫu nhiên **dài** (ít nhất 12 ký tự, nên 24 ký tự trở lên, gồm chữ và số).
-   - **Lưu chuỗi này vào chỗ an toàn** (ví dụ trình quản lý mật khẩu). Quên thì đặt lại trong Cloudflare: Workers, chọn bot, Settings, Variables and Secrets.
-   - Các ô khác (`MODE`, `MAX_VOLUME`, `DEDUPE_SECONDS`) cứ để mặc định.
+3. Form hiện ra **không bắt bạn điền gì quan trọng**: các ô (`MODE`, `MAX_VOLUME`, `DEDUPE_SECONDS`) cứ để mặc định. Mật khẩu quản trị bạn sẽ tự đặt ngay trên trang ở bước sau.
 4. Bấm **Deploy** và chờ vài chục giây. Cloudflare báo địa chỉ của bot, dạng `https://entrade-bot.<tên-bạn>.workers.dev`.
+5. **Mở địa chỉ đó NGAY** (đừng để lâu) để làm Phần B bên dưới. Người đầu tiên mở trang sẽ là người đặt mật khẩu, nên hãy là bạn.
 
 ### Cài bằng trợ lý AI (tùy chọn)
 Nếu bạn dùng một trợ lý AI có quyền chạy lệnh trên máy (ví dụ Claude Code), dán đoạn sau cho nó:
 
-> Hãy tải repo https://github.com/ChungkhoanPhaisinh/Entrade-TradingView-Bot về một thư mục mới, đăng nhập Cloudflare bằng `npx wrangler login` (tôi sẽ xác nhận trên trình duyệt), tạo kho KV tên STATE, ghi id vào wrangler.toml, đặt secret ADMIN_KEY bằng một chuỗi ngẫu nhiên dài do bạn sinh rồi **đưa chuỗi đó cho tôi cất** (đừng ghi vào tệp trong repo), sau đó `npx wrangler deploy` và báo địa chỉ Worker. Đừng đổi chế độ sang tiền thật.
+> Hãy tải repo https://github.com/ChungkhoanPhaisinh/Entrade-TradingView-Bot về một thư mục mới, đăng nhập Cloudflare bằng `npx wrangler login` (tôi sẽ xác nhận trên trình duyệt), tạo kho KV tên STATE, ghi id vào wrangler.toml, rồi `npx wrangler deploy` và báo địa chỉ Worker. Đừng tự đặt mật khẩu quản trị thay tôi: tôi sẽ mở địa chỉ đó và tự tạo mật khẩu ở lần vào đầu tiên. Đừng đổi chế độ sang tiền thật.
 
 Cách này cần máy có Node.js. Nút Deploy ở trên đơn giản hơn.
 
 ## Phần B. Dùng trang quản trị
 
-Mở địa chỉ của bot (ví dụ `https://entrade-bot.<tên-bạn>.workers.dev`) và đăng nhập bằng `ADMIN_KEY`.
+### Lần đầu vào trang: tạo mật khẩu quản trị
+Mở địa chỉ của bot (ví dụ `https://entrade-bot.<tên-bạn>.workers.dev`). Lần đầu, trang hiện màn **Chào mừng** và yêu cầu tạo mật khẩu:
+1. Nghĩ một mật khẩu **dài ít nhất 12 ký tự** (một câu dài dễ nhớ là tốt), nhập hai lần rồi bấm **Tạo mật khẩu và vào trang**.
+2. **Ghi mật khẩu vào nơi an toàn** (trình quản lý mật khẩu hoặc sổ tay). Quên thì không lấy lại được; cách duy nhất là xóa Worker trong Cloudflare rồi cài lại.
+3. Từ lần sau, trang hỏi mật khẩu này để đăng nhập. Đổi mật khẩu ở tab **Nâng cao**, và việc đổi không làm mất tài khoản Entrade đã lưu.
 
+**Nếu trang bắt đăng nhập ngay lần đầu** (bạn chưa từng đặt mật khẩu): có thể người khác đã mở trang trước bạn. Đừng dùng bản cài này, hãy xóa Worker và cài lại, rồi mở trang ngay sau khi cài.
+
+Khi chưa nhập tài khoản Entrade, đầu trang có khung **Bắt đầu nhanh: 3 bước** dẫn bạn đi tiếp.
+
+### Các bước tiếp theo
 1. **Tài khoản Entrade:** nhập số điện thoại và mật khẩu Entrade, bấm **Lưu và kiểm tra đăng nhập**. Bot thử đăng nhập ngay và chỉ lưu khi đúng. Mật khẩu được mã hóa trong kho riêng của bạn và không bao giờ hiện lại.
 2. **Thử đặt lệnh:** bấm **Thử mua 1 hợp đồng**. Bot đặt một lệnh xa giá thị trường ở tài khoản **demo** rồi hủy ngay. Thấy "Thành công" nghĩa là đường đi từ bot tới Entrade đã thông.
 3. **Cài TradingView:** trang hiển thị sẵn địa chỉ webhook và các mẫu nội dung có nút **Copy**. Làm theo 5 bước ghi ngay trên trang:
@@ -54,8 +61,9 @@ Mặc định bot ở chế độ **demo**. Chỉ chuyển sau khi demo chạy �
 Chống trùng chỉ áp dụng khi cảnh báo có `id`: cùng `id` gửi lại trong `DEDUPE_SECONDS` giây (mặc định 60, tối đa 600) thì bị bỏ qua, để việc TradingView gửi lại không đặt hai lệnh. Không có `id` thì mỗi lần gửi là một tín hiệu mới và luôn được xử lý.
 
 ## Bảo mật
-- **Hai khóa riêng:** `ADMIN_KEY` để vào trang quản trị; khóa webhook (nằm trong địa chỉ webhook) để TradingView gửi lệnh. Ai có khóa webhook đều đặt lệnh được, nên đừng chia sẻ hay chụp màn hình địa chỉ này.
-- Mật khẩu Entrade được mã hóa bằng khóa suy ra từ `ADMIN_KEY`. **Nếu đổi `ADMIN_KEY`, phải nhập lại tài khoản Entrade.**
+- **Hai khóa riêng:** mật khẩu quản trị để vào trang; khóa webhook (nằm trong địa chỉ webhook) để TradingView gửi lệnh. Ai có khóa webhook đều đặt lệnh được, nên đừng chia sẻ hay chụp màn hình địa chỉ này.
+- Mật khẩu Entrade được mã hóa trong kho riêng của bạn và không bao giờ hiện lại trên trang. Khóa mã hóa nằm cùng tài khoản Cloudflare của bạn, nên hãy giữ tài khoản Cloudflare an toàn (bật xác thực hai lớp).
+- Người dùng nâng cao có thể thay vì đặt mật khẩu trên trang, đặt secret `ADMIN_KEY` (từ 12 ký tự) trong Cloudflare; khi có secret này thì nó được ưu tiên, và đổi `ADMIN_KEY` thì phải nhập lại tài khoản Entrade.
 - Trang quản trị giới hạn đoán sai mật khẩu (5 lần, rồi khóa 15 phút). Muốn chắc hơn, bật thêm Cloudflare Access (miễn phí) cho đường dẫn `/admin`.
 - Bot chỉ làm: mua/bán phái sinh và đóng vị thế. Chưa có cắt lỗ/chốt lời, lệnh điều kiện, Telegram, nhiều tài khoản.
 - Gói miễn phí của Cloudflare có hạn mức ghi vào kho nhớ mỗi ngày; nếu vượt, dịch vụ có thể ngừng tới hết ngày. Khách vào lệnh dày đặc nên theo dõi.
@@ -66,7 +74,6 @@ Chống trùng chỉ áp dụng khi cảnh báo có `id`: cùng `id` gửi lại
 git clone https://github.com/ChungkhoanPhaisinh/Entrade-TradingView-Bot
 cd Entrade-TradingView-Bot
 npx wrangler login
-npx wrangler secret put ADMIN_KEY
 npx wrangler deploy
 ```
 `wrangler deploy` tự tạo kho nhớ (KV) cho bạn. Nếu bản của bạn báo thiếu id kho, chạy `npx wrangler kv namespace create STATE` rồi dán id vào `wrangler.toml`.

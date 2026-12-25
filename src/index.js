@@ -10,7 +10,7 @@ import { fingerprint, keysMatch, seenRecently } from "./security.js";
 import { createEntradeClient } from "./entrade.js";
 import { executeRequest } from "./trade.js";
 import { handleAdmin } from "./admin.js";
-import { addEvent, effectiveEnv, getSettings, limitsOf, modeOf, webhookKeyOf } from "./settings.js";
+import { addEvent, effectiveEnv, getSettings, limitsOf, modeOf, webhookKeyOf, withAdminSecret } from "./settings.js";
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
@@ -50,7 +50,7 @@ export async function handleTrade(request, env, ctx, deps = {}) {
   const run = async () => {
     let outcome;
     try {
-      const client = deps.client ?? createEntradeClient({ kv: env.STATE, env: await effectiveEnv(env.STATE, env, settings) });
+      const client = deps.client ?? createEntradeClient({ kv: env.STATE, env: await effectiveEnv(env.STATE, await withAdminSecret(env.STATE, env), settings) });
       outcome = { ok: true, ...(await executeRequest(client, parsed.value)) };
     } catch (e) {
       // Chỉ ghi thông báo lỗi, không ghi token/mật khẩu.

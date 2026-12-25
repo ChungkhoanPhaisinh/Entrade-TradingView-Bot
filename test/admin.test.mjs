@@ -69,11 +69,39 @@ test("crypto: mã hóa khứ hồi, sai khóa trả null, phiên hết hạn/b�
   assert.match(randomKey(32), /^[A-Za-z0-9]{32}$/);
 });
 
-test("admin: chưa đặt ADMIN_KEY thì trang bị khóa", async () => {
-  const res = await call(env({ ADMIN_KEY: undefined }), "/admin");
-  assert.equal(res.status, 503);
-  const short = await call(env({ ADMIN_KEY: "ngan" }), "/admin");
-  assert.equal(short.status, 503);
+test("admin: chưa có mật khẩu thì cho đặt ở lần vào đầu, đặt xong khóa lại, đổi mật khẩu không mất tài khoản Entrade", async () => {
+  const e = env({ ADMIN_KEY: undefined });
+  assert.equal((await call(e, "/admin")).status, 200);
+  assert.equal((await (await call(e, "/admin/api/status")).json()).setupNeeded, true);
+  assert.equal((await call(e, "/admin/api/state")).status, 401);
+  assert.equal((await login(e, "bat-ky-mat-khau-dai")).res.status, 401);
+  const post = (route, body, cookie) => call(e, "/admin/api/" + route, { method: "POST", body, cookie, deps: { client: fakeClient() } });
+  assert.equal((await post("setup", { password: "ngan", confirm: "ngan" })).status, 400);
+  assert.equal((await post("setup", { password: "mat-khau-dai-123", confirm: "khac-khac-khac-1" })).status, 400);
+  const ok = await post("setup", { password: "mat-khau-dai-123", confirm: "mat-khau-dai-123" });
+  assert.equal(ok.status, 200);
+  const cookie = ok.headers.get("set-cookie").split(";")[0];
+  assert.equal((await post("setup", { password: "ke-chiem-quyen-1", confirm: "ke-chiem-quyen-1" })).status, 409);
+  assert.equal((await (await call(e, "/admin/api/status")).json()).setupNeeded, false);
+  const st = await (await call(e, "/admin/api/state", { cookie })).json();
+  assert.equal(st.canChangePassword, true);
+
+  await post("creds", { user: "0900000000", password: "mk-entrade" }, cookie);
+  assert.equal((await post("change-password", { current: "sai-mat-khau-12", password: "mat-khau-moi-456", confirm: "mat-khau-moi-456" }, cookie)).status, 401);
+  assert.equal((await post("change-password", { current: "mat-khau-dai-123", password: "mat-khau-moi-456", confirm: "mat-khau-moi-456" }, cookie)).status, 200);
+  assert.equal((await post("login", { password: "mat-khau-dai-123" })).status, 401);
+  assert.equal((await post("login", { password: "mat-khau-moi-456" })).status, 200);
+  assert.ok(await loadCreds(e.STATE, await (await import("../src/settings.js")).withAdminSecret(e.STATE, e)));
+});
+
+test("admin: ADMIN_KEY ngắn bị bỏ qua, và dùng ADMIN_KEY thì không đổi mật khẩu trên trang", async () => {
+  const short = env({ ADMIN_KEY: "ngan" });
+  assert.equal((await (await call(short, "/admin/api/status")).json()).setupNeeded, true);
+  const e = env();
+  assert.equal((await (await call(e, "/admin/api/status")).json()).setupNeeded, false);
+  const { cookie } = await login(e);
+  const r = await call(e, "/admin/api/change-password", { method: "POST", body: { current: ADMIN, password: "mat-khau-moi-456", confirm: "mat-khau-moi-456" }, cookie });
+  assert.equal(r.status, 400);
 });
 
 test("admin: trang chính mở được, có CSP, và không cần đăng nhập để xem khung", async () => {

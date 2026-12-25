@@ -1,3 +1,3 @@
-# Mật khẩu để đăng nhập trang quản trị /admin. Dùng một chuỗi ngẫu nhiên DÀI (từ 12 ký tự, nên 24 trở lên).
-# Tài khoản Entrade được nhập sau, ngay trên trang quản trị, không cần điền ở đây.
-ADMIN_KEY=thay-bang-chuoi-ngau-nhien-dai
+# Chỉ cần khi chạy thử trên máy (wrangler dev). Có thể bỏ trống: lần đầu mở /admin bạn sẽ được hỏi tạo mật khẩu.
+# Nếu muốn tự đặt mật khẩu quản trị bằng secret: dùng một chuỗi ngẫu nhiên DÀI (từ 12 ký tự, nên 24 trở lên).
+# ADMIN_KEY=thay-bang-chuoi-ngau-nhien-dai

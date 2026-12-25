@@ -60,6 +60,9 @@ export const PAGE_HTML = String.raw`<!doctype html>
   .hide { display:none; }
   .warnbox { background:#fdecea; border:1px solid #f5c2c0; border-radius:10px; padding:10px 12px; margin:8px 0; font-size:13px; }
   .login { max-width:420px; margin:48px auto; }
+  .steps { margin:8px 0 12px 20px; padding:0; line-height:1.5; }
+  .steps li { margin-bottom:4px; }
+  .welcome { border-left:4px solid var(--pri); margin-bottom:14px; }
   .plan { padding:12px 14px; background:var(--soft); border-left:4px solid var(--pri); border-radius:10px; }
   .plan-h { font-size:12px; color:var(--mute); }
   .plan-do { font-size:16px; font-weight:700; margin-top:2px; }
@@ -103,10 +106,29 @@ export const PAGE_HTML = String.raw`<!doctype html>
 </head>
 <body>
 
+<div id="setup" class="wrap hide">
+  <div class="card login" style="max-width:520px">
+    <h1>Chào mừng đến với Bot Entrade</h1>
+    <p class="mute">Đây là lần đầu bạn mở trang này. Việc đầu tiên là tạo <b>mật khẩu quản trị</b> để chỉ mình bạn vào được trang này.</p>
+    <ol class="steps">
+      <li>Đặt mật khẩu bên dưới (ít nhất 12 ký tự, nên dùng một câu dài dễ nhớ).</li>
+      <li>Ghi mật khẩu vào nơi an toàn (trình quản lý mật khẩu hoặc sổ tay). <b>Quên mật khẩu thì không lấy lại được</b>, chỉ có thể cài lại bot từ đầu.</li>
+      <li>Sau đó bạn nhập tài khoản Entrade, copy nội dung sang TradingView là xong. Mỗi bước đều có hướng dẫn ngay trên trang.</li>
+    </ol>
+    <label for="sp1">Mật khẩu quản trị mới</label>
+    <input id="sp1" type="password" autocomplete="new-password">
+    <label for="sp2">Nhập lại mật khẩu</label>
+    <input id="sp2" type="password" autocomplete="new-password" onkeydown="if(event.key==='Enter')doSetup()">
+    <div class="row" style="margin-top:12px"><button class="pri" onclick="doSetup()">Tạo mật khẩu và vào trang</button></div>
+    <div id="setupMsg" class="msg"></div>
+    <p class="mute" style="margin-top:10px">Lưu ý an toàn: hãy làm bước này ngay sau khi cài xong. Nếu trang báo mật khẩu đã được đặt mà bạn chưa từng đặt, đừng dùng bản cài này: xóa Worker và cài lại.</p>
+  </div>
+</div>
+
 <div id="login" class="wrap hide">
   <div class="card login">
     <h1>Bot Entrade</h1>
-    <p class="mute">Nhập mật khẩu quản trị (ADMIN_KEY) bạn đã đặt khi cài bot.</p>
+    <p class="mute">Nhập mật khẩu quản trị bạn đã đặt ở lần vào đầu tiên.</p>
     <label for="pw">Mật khẩu quản trị</label>
     <input id="pw" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()">
     <div class="row" style="margin-top:12px"><button class="pri" onclick="doLogin()">Đăng nhập</button></div>
@@ -126,6 +148,14 @@ export const PAGE_HTML = String.raw`<!doctype html>
   </div></div>
 
   <div class="wrap">
+    <div id="welcome" class="card welcome hide">
+      <h2>Bắt đầu nhanh: 3 bước</h2>
+      <ol class="steps">
+        <li><b>Nhập tài khoản Entrade</b> ở tab Cài đặt bên dưới (số điện thoại và mật khẩu đăng nhập Entrade). Bot đang ở chế độ <b>demo</b>: chỉ giả lập, chưa dùng tiền thật.</li>
+        <li>Sang tab <b>TradingView</b>: copy địa chỉ webhook và nội dung mẫu, dán vào cảnh báo TradingView (có hướng dẫn từng bước).</li>
+        <li>Bấm <b>Thử ngay trên tài khoản demo</b> để xem bot đặt lệnh, rồi xem kết quả ở tab <b>Theo dõi</b>. Chỉ chuyển sang tiền thật khi bạn đã thử kỹ.</li>
+      </ol>
+    </div>
     <div class="tabs">
       <button class="tab" data-tab="acc" onclick="tab('acc')">Cài đặt</button>
       <button class="tab" data-tab="tv" onclick="tab('tv')">TradingView</button>
@@ -234,6 +264,15 @@ export const PAGE_HTML = String.raw`<!doctype html>
     </div>
 
     <div id="pane-adv" class="hide">
+      <div class="card" id="pwCard">
+        <h2>Mật khẩu quản trị</h2>
+        <div class="mute">Đổi mật khẩu không ảnh hưởng tài khoản Entrade đã lưu.</div>
+        <label for="pwOld">Mật khẩu hiện tại</label><input id="pwOld" type="password" autocomplete="current-password">
+        <label for="pwNew">Mật khẩu mới (ít nhất 12 ký tự)</label><input id="pwNew" type="password" autocomplete="new-password">
+        <label for="pwNew2">Nhập lại mật khẩu mới</label><input id="pwNew2" type="password" autocomplete="new-password">
+        <div class="row" style="margin-top:10px"><button class="pri" onclick="doChangePw()">Đổi mật khẩu</button></div>
+        <div id="pwMsg" class="msg"></div>
+      </div>
       <div class="card">
         <h2>Giới hạn an toàn</h2>
         <div class="mute">Chặn nhầm số lớn từ cảnh báo. Tín hiệu vượt giới hạn bị từ chối và ghi vào Nhật ký bot kèm lý do.</div>
@@ -278,12 +317,28 @@ function busy(btn, on) { if (btn) btn.disabled = on; }
 
 function loadState() {
   return api('state').then(function (d) {
-    if (d._status === 401) { show(false); return; }
-    if (!d.ok) { show(false); say('loginMsg', d.error, false); return; }
+    if (d._status === 401) { showAuth(); return; }
+    if (!d.ok) { showAuth(); say('loginMsg', d.error, false); return; }
     S = d; show(true); render();
   });
 }
-function show(app) { $('login').className = 'wrap' + (app ? ' hide' : ''); $('app').className = app ? '' : 'hide'; }
+function show(app) { $('setup').className = 'wrap hide'; $('login').className = 'wrap' + (app ? ' hide' : ''); $('app').className = app ? '' : 'hide'; }
+function showAuth() {
+  api('status').then(function (d) {
+    show(false);
+    if (d.setupNeeded) { $('login').className = 'wrap hide'; $('setup').className = 'wrap'; }
+  });
+}
+function doSetup() {
+  api('setup', { password: $('sp1').value, confirm: $('sp2').value }).then(function (d) {
+    if (d.ok) { $('sp1').value = ''; $('sp2').value = ''; say('setupMsg', ''); loadState(); } else say('setupMsg', d.error, false);
+  });
+}
+function doChangePw() {
+  api('change-password', { current: $('pwOld').value, password: $('pwNew').value, confirm: $('pwNew2').value }).then(function (d) {
+    if (d.ok) { $('pwOld').value = ''; $('pwNew').value = ''; $('pwNew2').value = ''; say('pwMsg', 'Đã đổi mật khẩu.', true); } else say('pwMsg', d.error, false);
+  });
+}
 var TABS = ['acc', 'tv', 'pf', 'log', 'adv'], curTab = null, curTpl = 0;
 function tab(name) {
   curTab = name;
@@ -301,6 +356,8 @@ function doLogout() { api('logout', {}).then(function () { S = null; show(false)
 
 function render() {
   var real = S.mode === 'real';
+  $('welcome').className = 'card welcome' + (S.hasCreds ? ' hide' : '');
+  $('pwCard').className = 'card' + (S.canChangePassword ? '' : ' hide');
   $('badgeMode').textContent = real ? 'TIỀN THẬT' : 'DEMO (giả lập)';
   $('badgeMode').className = 'badge ' + (real ? 'b-real' : 'b-demo');
   $('badgeRun').textContent = S.paused ? 'ĐANG TẠM DỪNG' : 'ĐANG CHẠY';

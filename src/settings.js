@@ -1,6 +1,7 @@
 // Cài đặt do trang admin lưu trong KV: tạm dừng, chế độ, khóa webhook, tài khoản Entrade (mã hóa), lịch sử lệnh.
 
-import { decryptJson, encryptJson, randomKey } from "./crypto.js";
+import { decryptJson, encryptJson, randomKey, toHex } from "./crypto.js";
+import { keysMatch } from "./security.js";
 
 const SETTINGS_KEY = "cfg:settings";
 const CREDS_KEY = "cfg:creds";
@@ -45,6 +46,45 @@ export function limitsOf(env, settings) {
     maxVolume: pick(settings.maxVolume, env.MAX_VOLUME, 10, LIMIT_RANGES.maxVolume),
     dedupeSeconds: pick(settings.dedupeSeconds, env.DEDUPE_SECONDS, 60, LIMIT_RANGES.dedupeSeconds),
   };
+}
+
+// ── Mật khẩu quản trị đặt ngay trên trang (lần vào đầu tiên) ──
+// Lưu trong KV: muối + băm mật khẩu + một khóa ngẫu nhiên dùng để mã hóa tài khoản Entrade và ký phiên.
+// Nhờ khóa mã hóa tách khỏi mật khẩu, đổi mật khẩu không bắt nhập lại tài khoản Entrade.
+// Ai đã đặt secret ADMIN_KEY (từ 12 ký tự) thì vẫn dùng cách cũ, thắng cách này.
+export const MIN_PASSWORD = 12;
+const AUTH_KEY = "cfg:auth";
+
+export const legacyKeyOf = (env) => (env.ADMIN_KEY && String(env.ADMIN_KEY).length >= MIN_PASSWORD ? String(env.ADMIN_KEY) : "");
+export const getAuth = (kv) => kv.get(AUTH_KEY, "json");
+
+async function hashPassword(salt, password) {
+  const data = new TextEncoder().encode(`entrade-bot:pw:v1:${salt}:${password}`);
+  return toHex(await crypto.subtle.digest("SHA-256", data));
+}
+
+export async function setupAuth(kv, password) {
+  const salt = randomKey(24);
+  const secret = randomKey(48);
+  await kv.put(AUTH_KEY, JSON.stringify({ salt, hash: await hashPassword(salt, password), secret }));
+  return secret;
+}
+
+export async function changePassword(kv, auth, password) {
+  const salt = randomKey(24);
+  await kv.put(AUTH_KEY, JSON.stringify({ ...auth, salt, hash: await hashPassword(salt, password) }));
+}
+
+export async function checkAuthPassword(auth, password) {
+  if (!auth || !password) return false;
+  return keysMatch(await hashPassword(auth.salt, String(password)), auth.hash);
+}
+
+/** Bản sao env có ADMIN_KEY = khóa hiệu lực (secret cũ, hoặc khóa sinh khi đặt mật khẩu trên trang). */
+export async function withAdminSecret(kv, env) {
+  if (legacyKeyOf(env)) return env;
+  const auth = await getAuth(kv);
+  return auth?.secret ? { ...env, ADMIN_KEY: auth.secret } : env;
 }
 
 /** Chế độ hiệu lực: cài đặt trên trang admin thắng biến MODE; mặc định demo. */

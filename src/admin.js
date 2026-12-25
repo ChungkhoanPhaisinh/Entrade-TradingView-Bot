@@ -24,6 +24,12 @@ import {
   saveCreds,
   saveSettings,
   webhookKeyOf,
+  MIN_PASSWORD,
+  getAuth,
+  legacyKeyOf,
+  setupAuth,
+  changePassword,
+  checkAuthPassword,
 } from "./settings.js";
 
 const COOKIE = "bot_session";
@@ -73,13 +79,13 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const kv = env.STATE;
 
-  if (!env.ADMIN_KEY || String(env.ADMIN_KEY).length < 12) {
-    return html(
-      "<!doctype html><meta charset=utf-8><title>Chưa bật trang quản trị</title><body style='font-family:sans-serif;max-width:560px;margin:60px auto'>" +
-        "<h2>Chưa bật trang quản trị</h2><p>Hãy đặt secret <b>ADMIN_KEY</b> (chuỗi ngẫu nhiên dài từ 12 ký tự) trong Cloudflare rồi tải lại trang.</p></body>",
-      503
-    );
-  }
+  // Mật khẩu quản trị: secret ADMIN_KEY (cách cũ) hoặc mật khẩu khách tự đặt trên trang ở lần vào đầu tiên.
+  const legacy = legacyKeyOf(env);
+  const auth = legacy ? null : await getAuth(kv);
+  const secret = legacy || auth?.secret || "";
+  const needSetup = !secret;
+  const checkPw = async (pw) => (legacy ? keysMatch(pw ?? "", legacy) : checkAuthPassword(auth, pw ?? ""));
+  env = { ...env, ADMIN_KEY: secret };
 
   if (request.method === "GET" && path === "/admin") return html(PAGE_HTML);
   if (!path.startsWith("/admin/api/")) return json({ ok: false, error: "Không có địa chỉ này" }, 404);
@@ -88,7 +94,7 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
   if (request.method === "POST" && request.headers.get("x-requested-with") !== "admin") {
     return json({ ok: false, error: "Yêu cầu không hợp lệ" }, 403);
   }
-  if (!(request.method === "POST" || (request.method === "GET" && route === "state"))) {
+  if (!(request.method === "POST" || (request.method === "GET" && (route === "state" || route === "status")))) {
     return json({ ok: false, error: "Sai phương thức" }, 405);
   }
 
@@ -101,13 +107,30 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     }
   }
 
+  // Trạng thái công khai: chỉ cho biết đã đặt mật khẩu chưa (không lộ gì khác).
+  if (route === "status") return json({ ok: true, setupNeeded: needSetup, minPassword: MIN_PASSWORD });
+
+  // Đặt mật khẩu lần đầu: chỉ chạy được khi chưa có mật khẩu nào; đặt xong là khóa lại.
+  if (route === "setup") {
+    if (!needSetup) return json({ ok: false, error: "Đã có mật khẩu quản trị rồi. Hãy đăng nhập." }, 409);
+    const pw = String(body.password ?? "");
+    if (pw.length < MIN_PASSWORD) return json({ ok: false, error: `Mật khẩu phải có ít nhất ${MIN_PASSWORD} ký tự` }, 400);
+    if (pw !== String(body.confirm ?? "")) return json({ ok: false, error: "Hai lần nhập mật khẩu chưa giống nhau" }, 400);
+    const newSecret = await setupAuth(kv, pw);
+    return json({ ok: true }, 200, {
+      "Set-Cookie": `${COOKIE}=${await makeSession(newSecret)}; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=43200`,
+    });
+  }
+
+  if (needSetup) return json({ ok: false, setupNeeded: true, error: "Chưa đặt mật khẩu quản trị" }, 401);
+
   // ── đăng nhập ──
   if (route === "login") {
     const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
     const rlKey = `rl:${ip}`;
     const tries = Number(await kv.get(rlKey)) || 0;
     if (tries >= MAX_TRIES) return json({ ok: false, error: "Sai quá nhiều lần, thử lại sau 15 phút" }, 429);
-    if (!(await keysMatch(body.password ?? "", env.ADMIN_KEY))) {
+    if (!(await checkPw(body.password))) {
       await kv.put(rlKey, String(tries + 1), { expirationTtl: 900 });
       return json({ ok: false, error: "Sai mật khẩu" }, 401);
     }
@@ -144,6 +167,8 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
       keyFromSecret: !!env.WEBHOOK_KEY,
       ...limitsOf(env, settings),
       limitRanges: LIMIT_RANGES,
+      canChangePassword: !legacy,
+      minPassword: MIN_PASSWORD,
       eventsMax: MAX_EVENTS,
       events: await getEvents(kv),
     });
@@ -185,7 +210,7 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
       next[key] = n;
     }
     if (!Object.keys(next).length) return json({ ok: false, error: "Không có giá trị nào để lưu" }, 400);
-    if (modeOf(env, settings) === "real" && !(await keysMatch(body.password ?? "", env.ADMIN_KEY))) {
+    if (modeOf(env, settings) === "real" && !(await checkPw(body.password))) {
       return json({ ok: false, error: "Đang ở chế độ tiền thật: hãy nhập lại mật khẩu quản trị để đổi giới hạn" }, 401);
     }
     const saved = await saveSettings(kv, next);
@@ -198,6 +223,17 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     if (!Number.isInteger(days) || days < 0 || days > 3650) return json({ ok: false, error: "Số ngày không hợp lệ" }, 400);
     const removed = await clearEvents(kv, days);
     return json({ ok: true, removed, events: await getEvents(kv) });
+  }
+
+  // Đổi mật khẩu (chỉ khi mật khẩu đặt trên trang; nếu dùng secret ADMIN_KEY thì đổi trong Cloudflare).
+  if (route === "change-password") {
+    if (legacy) return json({ ok: false, error: "Mật khẩu đang được đặt bằng secret ADMIN_KEY trong Cloudflare, hãy đổi ở đó." }, 400);
+    if (!(await checkPw(body.current))) return json({ ok: false, error: "Mật khẩu hiện tại chưa đúng" }, 401);
+    const pw = String(body.password ?? "");
+    if (pw.length < MIN_PASSWORD) return json({ ok: false, error: `Mật khẩu mới phải có ít nhất ${MIN_PASSWORD} ký tự` }, 400);
+    if (pw !== String(body.confirm ?? "")) return json({ ok: false, error: "Hai lần nhập mật khẩu mới chưa giống nhau" }, 400);
+    await changePassword(kv, auth, pw);
+    return json({ ok: true });
   }
 
   if (route === "pause") {
@@ -242,7 +278,7 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     }
     if (body.mode !== "real") return json({ ok: false, error: "Chế độ không hợp lệ" }, 400);
     if (body.confirm !== "TIEN THAT") return json({ ok: false, error: "Chưa gõ đúng chữ xác nhận TIEN THAT" }, 400);
-    if (!(await keysMatch(body.password ?? "", env.ADMIN_KEY))) return json({ ok: false, error: "Sai mật khẩu quản trị" }, 401);
+    if (!(await checkPw(body.password))) return json({ ok: false, error: "Sai mật khẩu quản trị" }, 401);
     await saveSettings(kv, { mode: "real" });
     return json({ ok: true, mode: "real" });
   }

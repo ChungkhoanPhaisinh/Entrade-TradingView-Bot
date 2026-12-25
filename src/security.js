@@ -19,7 +19,7 @@ export async function keysMatch(given, expected) {
 
 /** Dấu vân tay của yêu cầu: có `id` thì dùng id (TradingView gửi lại cùng id), không thì băm nội dung lệnh. */
 export async function fingerprint(value) {
-  const basis = value.id ? `id:${value.id}` : JSON.stringify({ ...value, id: undefined });
+  const basis = value.id ? `id:${value.id}${value.account ? `:${value.account}` : ""}` : JSON.stringify({ ...value, id: undefined });
   return toHex(await sha256(basis));
 }
 

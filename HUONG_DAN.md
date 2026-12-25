@@ -71,6 +71,29 @@ git push origin main
 ```
 Trước khi `push`, mở `wrangler.toml` và kiểm tra dòng `id = "..."` của kho dữ liệu còn nguyên (mất thì bot dùng kho trống).
 
+## Nhiều tài khoản và nhóm (từ bản 1.2.0)
+Một bot đặt được lệnh cho nhiều tài khoản Entrade (ví dụ của bạn, vợ, quỹ).
+1. Vào tab **Tài khoản**. Tài khoản **Chính** là tài khoản bạn đã nhập ở tab Cài đặt; khách cũ không phải làm gì thêm.
+2. Bấm **Thêm tài khoản**: đặt tên gọi (ví dụ `Vợ`), nhập số điện thoại và mật khẩu Entrade. Bot thử đăng nhập trước khi lưu. Mật khẩu được mã hóa và không bao giờ hiện lại.
+3. Muốn một cảnh báo đặt cho nhiều tài khoản: ở mục **Nhóm tài khoản**, thêm nhóm (ví dụ `Gia đình`), tích các tài khoản rồi **Lưu các nhóm**.
+4. Ở tab **TradingView**, ô **Gửi lệnh cho** cho chọn tài khoản hoặc nhóm; nội dung mẫu tự thêm `"account": "Vợ"` hoặc `"group": "Gia đình"`. Không chọn thì lệnh đi tài khoản Chính, giống trước.
+
+Lưu ý:
+- Với nhóm, các tài khoản chạy song song; một tài khoản lỗi (ví dụ thiếu tiền) **không làm các tài khoản khác dừng lại**. Mỗi tài khoản có một dòng riêng trong Nhật ký bot.
+- Chế độ demo/tiền thật là **một công tắc chung** cho tất cả tài khoản.
+- Gói Cloudflare miễn phí giới hạn số lời gọi ra ngoài mỗi lần chạy nên mỗi nhóm mặc định tối đa **5 tài khoản** (chỉnh ở tab Nâng cao, nhưng nhóm lớn có thể chạy không hết trên gói miễn phí).
+- Chống trùng theo `id` tính riêng từng tài khoản.
+
+## Quản lý Avatar (bot của Entrade, từ bản 1.2.0)
+Tab **Avatar** cho xem và điều khiển bot Avatar của từng tài khoản ngay trên trang này:
+- **Danh sách bot:** chiến thuật, trạng thái, hạn mức lỗ, lãi/lỗ.
+- **Dừng & đóng deal:** bot không tự đóng vị thế khi dừng, nên nút này đóng deal đang mở của bot (theo giá thị trường) rồi mới dừng. Entrade chỉ cho dừng bot và rút tiền từ **8h đến 16h** ngày giao dịch; ngoài giờ bot sẽ ở trạng thái "đang dừng", thử lại sau.
+- **Chạy bot / chạy lại chiến thuật:** chọn chiến thuật đã tạo trên Entrade, nhập hạn mức lỗ và số tiền nạp. Tiểu khoản của bot mới chưa có tiền nên bot chuyển tiền từ tiểu khoản chính sang.
+- **Nạp / rút tiền** giữa tiểu khoản chính và bot.
+- Chỉ thao tác với bot cùng môi trường với chế độ của bot (demo hoặc tiền thật). Ở tiền thật phải nhập lại mật khẩu quản trị, và gõ `TIEN THAT` khi chạy bot mới. Hạn mức lỗ chỉ là ngưỡng để bot tự dừng, lỗ thực tế có thể lớn hơn khi giá chạy nhanh.
+- Việc tạo hoặc sửa chiến thuật vẫn làm trên Entrade.
+- Hãy thử trên **demo** trước. Mỗi thao tác Avatar được ghi vào Nhật ký bot.
+
 ## Nội dung cảnh báo (nếu tự viết)
 | Trường | Ý nghĩa |
 |---|---|
@@ -81,6 +104,8 @@ Trước khi `push`, mở `wrangler.toml` và kiểm tra dòng `id = "..."` củ
 | `close_opposite` | `true`: trước khi đặt, đóng vị thế và hủy lệnh chờ **ngược chiều** |
 | `action` | `"close"`: đóng vị thế của `symbol` (có thể kèm `"side":"NB"` để chỉ đóng chiều mua) |
 | `id` | (tùy chọn) mã cảnh báo, ví dụ `"{{timenow}}"` |
+| `account` | (tùy chọn) tên tài khoản Entrade nhận lệnh, ví dụ `"Vợ"`. Không ghi thì dùng tài khoản **Chính** |
+| `group` | (tùy chọn) tên nhóm tài khoản: đặt lệnh cho tất cả tài khoản trong nhóm. Không dùng chung với `account` |
 
 Chống trùng chỉ áp dụng khi cảnh báo có `id`: cùng `id` gửi lại trong `DEDUPE_SECONDS` giây (mặc định 60, tối đa 600) thì bị bỏ qua, để việc TradingView gửi lại không đặt hai lệnh. Không có `id` thì mỗi lần gửi là một tín hiệu mới và luôn được xử lý.
 
@@ -89,7 +114,7 @@ Chống trùng chỉ áp dụng khi cảnh báo có `id`: cùng `id` gửi lại
 - Mật khẩu Entrade được mã hóa trong kho riêng của bạn và không bao giờ hiện lại trên trang. Khóa mã hóa nằm cùng tài khoản Cloudflare của bạn, nên hãy giữ tài khoản Cloudflare an toàn (bật xác thực hai lớp).
 - Người dùng nâng cao có thể thay vì đặt mật khẩu trên trang, đặt secret `ADMIN_KEY` (từ 12 ký tự) trong Cloudflare; khi có secret này thì nó được ưu tiên, và đổi `ADMIN_KEY` thì phải nhập lại tài khoản Entrade.
 - Trang quản trị giới hạn đoán sai mật khẩu (5 lần, rồi khóa 15 phút). Muốn chắc hơn, bật thêm Cloudflare Access (miễn phí) cho đường dẫn `/admin`.
-- Bot chỉ làm: mua/bán phái sinh và đóng vị thế. Chưa có cắt lỗ/chốt lời, lệnh điều kiện, Telegram, nhiều tài khoản.
+- Bot chỉ làm: mua/bán phái sinh và đóng vị thế. Chưa có cắt lỗ/chốt lời, lệnh điều kiện, Telegram. Avatar chỉ điều khiển bot đã có (không tạo/sửa chiến thuật).
 - Gói miễn phí của Cloudflare có hạn mức ghi vào kho nhớ mỗi ngày; nếu vượt, dịch vụ có thể ngừng tới hết ngày. Khách vào lệnh dày đặc nên theo dõi.
 - Lệnh tiền thật do bạn chịu trách nhiệm. `MAX_VOLUME` chỉ là chốt chặn khi nhập nhầm số lớn.
 

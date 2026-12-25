@@ -10,7 +10,7 @@ export const MAX_EVENTS = 200; // nhật ký đầy thì mục cũ nhất tự b
 
 export async function getSettings(kv) {
   const s = await kv.get(SETTINGS_KEY, "json");
-  return { paused: false, mode: null, webhookKey: null, maxVolume: null, dedupeSeconds: null, checkUpdates: true, ...(s ?? {}) };
+  return { paused: false, mode: null, webhookKey: null, maxVolume: null, dedupeSeconds: null, checkUpdates: true, maxGroup: null, groups: [], ...(s ?? {}) };
 }
 
 export async function saveSettings(kv, patch) {
@@ -31,7 +31,7 @@ export async function ensureWebhookKey(kv, env, settings) {
   return key;
 }
 
-export const LIMIT_RANGES = { maxVolume: [1, 200], dedupeSeconds: [1, 600] };
+export const LIMIT_RANGES = { maxVolume: [1, 200], dedupeSeconds: [1, 600], maxGroup: [1, 20] };
 
 /** Giới hạn hiệu lực: cài đặt trên trang admin thắng biến MAX_VOLUME / DEDUPE_SECONDS; mặc định 10 và 60. */
 export function limitsOf(env, settings) {
@@ -45,6 +45,8 @@ export function limitsOf(env, settings) {
   return {
     maxVolume: pick(settings.maxVolume, env.MAX_VOLUME, 10, LIMIT_RANGES.maxVolume),
     dedupeSeconds: pick(settings.dedupeSeconds, env.DEDUPE_SECONDS, 60, LIMIT_RANGES.dedupeSeconds),
+    // Gói Cloudflare miễn phí cho ~50 lời gọi ngoài mỗi lần chạy, mỗi tài khoản tốn khoảng 6-10: mặc định 5 tài khoản/nhóm.
+    maxGroup: pick(settings.maxGroup, env.MAX_GROUP, 5, LIMIT_RANGES.maxGroup),
   };
 }
 
@@ -106,9 +108,13 @@ export async function loadCreds(kv, env) {
 }
 
 /** Xóa phiên đăng nhập Entrade đã nhớ (khi đổi tài khoản). */
-export async function clearSessions(kv) {
+export async function clearSessions(kv, accountIds = []) {
   await kv.delete("session:demo");
   await kv.delete("session:real");
+  for (const id of accountIds) {
+    await kv.delete(`session:${id}:demo`);
+    await kv.delete(`session:${id}:real`);
+  }
 }
 
 /** Ghép cấu hình hiệu lực để tạo client Entrade. Chỉ giải mã tài khoản khi thật sự cần. */

@@ -6,6 +6,7 @@ import { makeSession, randomKey, verifySession } from "./crypto.js";
 import { keysMatch } from "./security.js";
 import { createEntradeClient } from "./entrade.js";
 import { executeRequest } from "./trade.js";
+import { envFor, findAccount, loadAccounts, MAIN_NAME, MAX_ACCOUNTS, MAX_NAME, normalizeGroups, publicAccounts, saveExtra } from "./accounts.js";
 import { PAGE_HTML } from "./admin_page.js";
 import { compareVersions, latestVersion, UPSTREAM_REPO, VERSION } from "./version.js";
 import { collectFields, parseRequest } from "./params.js";
@@ -152,6 +153,16 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
 
   const settings = await getSettings(kv);
   const makeClient = (eff) => deps.client ?? createEntradeClient({ kv, env: eff });
+  // Cấu hình Entrade cho tài khoản được chọn trên trang (không chọn = tài khoản chính).
+  const accountEff = async (ref) => {
+    const base = await effectiveEnv(kv, env, settings);
+    if (!ref || String(ref) === "main") return { eff: base, account: null };
+    const account = findAccount(await loadAccounts(kv, env), ref);
+    if (!account) return { error: "Không có tài khoản này" };
+    return { eff: envFor(base, account), account };
+  };
+  const realNeedsPassword = async () =>
+    modeOf(env, settings) === "real" && !(await checkPw(body.adminPassword)) ? "Đang ở chế độ tiền thật: hãy nhập lại mật khẩu quản trị" : "";
 
   if (route === "state") {
     const key = await ensureWebhookKey(kv, env, settings);
@@ -174,14 +185,19 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
       upstreamRepo: UPSTREAM_REPO,
       minPassword: MIN_PASSWORD,
       eventsMax: MAX_EVENTS,
+      accounts: publicAccounts(await loadAccounts(kv, env), mask),
+      groups: settings.groups ?? [],
+      maxAccounts: MAX_ACCOUNTS,
       events: await getEvents(kv),
     });
   }
 
   // Theo dõi tài khoản: tài sản, sổ lệnh, deal (chỉ đọc). Chỉ giữ các trường cần hiển thị.
   if (route === "portfolio") {
+    const target = await accountEff(body.account);
+    if (target.error) return json({ ok: false, error: target.error }, 400);
     try {
-      const client = makeClient(await effectiveEnv(kv, env, settings));
+      const client = makeClient(target.eff);
       await client.investorId(); // đăng nhập một lần trước, các lệnh gọi sau dùng chung phiên
       const [bal, orders, deals] = await Promise.all([client.accountBalance(), client.recentOrders(30), client.recentDeals(30)]);
       const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o?.[k] ?? null]));
@@ -204,12 +220,13 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
   // Giới hạn an toàn chỉnh trên trang admin (thắng biến môi trường). Ở chế độ tiền thật phải nhập lại mật khẩu quản trị.
   if (route === "limits") {
     const next = {};
-    for (const key of ["maxVolume", "dedupeSeconds"]) {
+    const LABELS = { maxVolume: "Trần khối lượng", dedupeSeconds: "Cửa sổ chống trùng", maxGroup: "Số tài khoản tối đa trong một nhóm" };
+    for (const key of ["maxVolume", "dedupeSeconds", "maxGroup"]) {
       if (body[key] === undefined) continue;
       const n = Number(body[key]);
       const [lo, hi] = LIMIT_RANGES[key];
       if (!Number.isInteger(n) || n < lo || n > hi) {
-        return json({ ok: false, error: `${key === "maxVolume" ? "Trần khối lượng" : "Cửa sổ chống trùng"} phải là số nguyên từ ${lo} đến ${hi}` }, 400);
+        return json({ ok: false, error: `${LABELS[key]} phải là số nguyên từ ${lo} đến ${hi}` }, 400);
       }
       next[key] = n;
     }
@@ -274,11 +291,12 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
   }
 
   if (route === "test-login") {
-    const creds = await loadCreds(kv, env);
-    if (!creds) return json({ ok: false, error: "Chưa nhập tài khoản Entrade" }, 400);
-    await clearSessions(kv);
+    const target = await accountEff(body.account);
+    if (target.error) return json({ ok: false, error: target.error }, 400);
+    if (!target.account && !(await loadCreds(kv, env))) return json({ ok: false, error: "Chưa nhập tài khoản Entrade" }, 400);
+    await clearSessions(kv, target.account ? [target.account.id] : []);
     try {
-      const loans = await makeClient(await effectiveEnv(kv, env, settings)).listLoans();
+      const loans = await makeClient(target.eff).listLoans();
       return json({ ok: true, mode: modeOf(env, settings), loans: loans.map((l) => String(l.name ?? l.id)) });
     } catch (e) {
       return json({ ok: false, error: errMsg(e) }, 502);
@@ -302,8 +320,10 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
       return json({ ok: false, error: "Lệnh thử chỉ chạy ở chế độ demo. Hãy chuyển về demo trước." }, 400);
     }
     const side = body.side === "sell" ? "NS" : "NB";
+    const target = await accountEff(body.account);
+    if (target.error) return json({ ok: false, error: target.error }, 400);
     try {
-      const client = makeClient(await effectiveEnv(kv, env, settings));
+      const client = makeClient(target.eff);
       if (!client.demo) return json({ ok: false, error: "Lệnh thử chỉ chạy ở chế độ demo" }, 400);
       const sym = await client.resolveSymbol(String(body.symbol || "VN30F1M"), { fresh: true });
       if (!sym.marketPrice) return json({ ok: false, error: "Chưa lấy được giá thị trường để đặt lệnh thử" }, 502);
@@ -346,9 +366,11 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     if (collected.error) return json({ ok: false, error: collected.error }, 400);
     const parsed = parseRequest(collected.fields, { maxVolume: limitsOf(env, settings).maxVolume });
     if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400);
+    const target = await accountEff(body.account);
+    if (target.error) return json({ ok: false, error: target.error }, 400);
     let outcome;
     try {
-      const client = makeClient(await effectiveEnv(kv, env, settings));
+      const client = makeClient(target.eff);
       if (!client.demo) return json({ ok: false, error: "Thử mẫu chỉ chạy ở chế độ demo" }, 400);
       outcome = { ok: true, ...(await executeRequest(client, parsed.value)) };
     } catch (e) {
@@ -366,12 +388,186 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
         price: outcome.price ?? v.price ?? null,
         mode: outcome.mode ?? null,
         orderId: outcome.orderId ?? null,
+        account: target.account?.name ?? MAIN_NAME,
         error: outcome.error ?? null,
       });
     } catch {
       /* không để việc ghi lịch sử làm hỏng kết quả */
     }
     return json(outcome, outcome.ok ? 200 : 502);
+  }
+
+  // ── Nhiều tài khoản Entrade ──
+  // Thêm/sửa tài khoản phụ (tài khoản chính vẫn nhập ở mục "Tài khoản Entrade"). Thử đăng nhập trước khi lưu.
+  if (route === "account-save") {
+    const pwErr = await realNeedsPassword();
+    if (pwErr) return json({ ok: false, error: pwErr }, 401);
+    const all = await loadAccounts(kv, env);
+    const extras = all.filter((a) => !a.main);
+    const existing = body.id ? extras.find((a) => a.id === body.id) : null;
+    if (body.id && !existing) return json({ ok: false, error: "Không có tài khoản này" }, 404);
+    if (!existing && all.length >= MAX_ACCOUNTS) return json({ ok: false, error: `Tối đa ${MAX_ACCOUNTS} tài khoản` }, 400);
+    const name = String(body.name ?? "").trim();
+    if (!name || name.length > MAX_NAME) return json({ ok: false, error: `Tên tài khoản phải từ 1 đến ${MAX_NAME} ký tự` }, 400);
+    if (all.some((a) => a.id !== existing?.id && (a.name.toLowerCase() === name.toLowerCase() || a.id.toLowerCase() === name.toLowerCase()))) {
+      return json({ ok: false, error: `Tên "${name}" đã có (hoặc trùng tên giữ chỗ)` }, 400);
+    }
+    const loanId = String(body.loanId ?? "").trim();
+    if (!/^\d{0,12}$/.test(loanId)) return json({ ok: false, error: "Mã gói vay chỉ gồm chữ số (để trống nếu không biết)" }, 400);
+    const user = String(body.user ?? "").trim();
+    const password = String(body.password ?? "");
+    if (!existing && (!user || !password)) return json({ ok: false, error: "Nhập đủ số điện thoại và mật khẩu Entrade" }, 400);
+    if (user.length > 100 || password.length > 200) return json({ ok: false, error: "Số điện thoại hoặc mật khẩu quá dài" }, 400);
+    const next = { id: existing?.id ?? randomKey(8), name, user: user || existing.user, password: password || existing.password, loanId };
+    if (!existing || user || password) {
+      await clearSessions(kv, [next.id]);
+      try {
+        await makeClient(envFor(await effectiveEnv(kv, env, settings), { ...next, main: false })).investorId();
+      } catch (e) {
+        return json({ ok: false, error: errMsg(e) }, 400);
+      }
+    }
+    await saveExtra(kv, env.ADMIN_KEY, [...extras.filter((a) => a.id !== next.id), next].map(({ main, ...a }) => a));
+    return json({ ok: true, accounts: publicAccounts(await loadAccounts(kv, env), mask) });
+  }
+
+  if (route === "account-delete") {
+    const pwErr = await realNeedsPassword();
+    if (pwErr) return json({ ok: false, error: pwErr }, 401);
+    const extras = (await loadAccounts(kv, env)).filter((a) => !a.main);
+    if (!extras.some((a) => a.id === body.id)) return json({ ok: false, error: "Không có tài khoản này" }, 404);
+    await saveExtra(kv, env.ADMIN_KEY, extras.filter((a) => a.id !== body.id).map(({ main, ...a }) => a));
+    const groups = (settings.groups ?? []).map((g) => ({ ...g, members: g.members.filter((m) => m !== body.id) }));
+    await saveSettings(kv, { groups });
+    await clearSessions(kv, [body.id]);
+    return json({ ok: true, accounts: publicAccounts(await loadAccounts(kv, env), mask), groups });
+  }
+
+  // Lưu toàn bộ danh sách nhóm (thêm/sửa/xóa nhóm ở trang rồi gửi lên một lần).
+  if (route === "groups-save") {
+    const pwErr = await realNeedsPassword();
+    if (pwErr) return json({ ok: false, error: pwErr }, 401);
+    const norm = normalizeGroups(body.groups, await loadAccounts(kv, env), limitsOf(env, settings).maxGroup, () => randomKey(8));
+    if (!norm.ok) return json({ ok: false, error: norm.error }, 400);
+    await saveSettings(kv, { groups: norm.groups });
+    return json({ ok: true, groups: norm.groups });
+  }
+
+  // ── Avatar (bot giao dịch của Entrade) ──
+  if (route === "bots" || route === "strategies" || route === "bot-start" || route === "bot-stop" || route === "bot-transfer") {
+    const target = await accountEff(body.account);
+    if (target.error) return json({ ok: false, error: target.error }, 400);
+    const client = makeClient(target.eff);
+    const wantEnv = client.demo ? "papertrade" : "production";
+    const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o?.[k] ?? null]));
+    const pickBot = (b) => ({
+      ...pick(b, ["id", "env", "status", "strategyName", "strategyId", "strategyVersion", "symbol", "resolution", "botType", "lossLimit", "investorAccountId", "startDate", "endDate"]),
+      profit: b?.results?.profit ?? null,
+      signals: b?.results?.numberOfSignals ?? null,
+    });
+    const logAvatar = async (what, ok, error) => {
+      try {
+        await addEvent(kv, { t: new Date().toISOString(), ok, action: "avatar", side: null, symbol: `Avatar: ${what}`, volume: null, price: null, mode: client.demo ? "demo" : "real", orderId: null, account: target.account?.name ?? MAIN_NAME, error: error || null });
+      } catch {
+        /* không để việc ghi nhật ký làm hỏng thao tác */
+      }
+    };
+    // Ở tiền thật, mọi thao tác thay đổi (chạy, dừng, chuyển tiền) phải nhập lại mật khẩu quản trị.
+    const needPw = async () => (!client.demo && !(await checkPw(body.adminPassword)) ? "Đang ở chế độ tiền thật: hãy nhập lại mật khẩu quản trị" : "");
+    const amountOf = (v) => (v === undefined || v === null || v === "" ? 0 : Number(v));
+    const validMoney = (n) => Number.isFinite(n) && n >= 0 && n <= 1e11;
+
+    try {
+      if (route === "bots") {
+        await client.investorId();
+        const [bots, master] = await Promise.all([client.listBots(), client.masterAccountId().catch(() => null)]);
+        return json({ ok: true, mode: client.demo ? "demo" : "real", masterAccountId: master, bots: bots.map(pickBot) });
+      }
+
+      if (route === "strategies") {
+        const list = await client.listStrategies();
+        return json({
+          ok: true,
+          strategies: list.map((x) => ({
+            ...pick(x, ["id", "name", "version", "botType", "symbol", "resolution", "defaultSize", "stopLossRatio", "takeProfitRatio"]),
+            entry: x.description?.entry ?? null,
+            exit: x.description?.exit ?? null,
+          })),
+        });
+      }
+
+      if (route === "bot-start") {
+        const pwErr = await needPw();
+        if (pwErr) return json({ ok: false, error: pwErr }, 401);
+        if (!client.demo && body.confirm !== "TIEN THAT") return json({ ok: false, error: "Chưa gõ đúng chữ xác nhận TIEN THAT" }, 400);
+        const strategyId = String(body.strategyId ?? "").trim();
+        const strategyVersion = Number(body.strategyVersion);
+        const lossLimit = amountOf(body.lossLimit);
+        const amount = amountOf(body.amount);
+        if (!strategyId || strategyId.length > 64) return json({ ok: false, error: "Chưa chọn chiến thuật" }, 400);
+        if (!Number.isInteger(strategyVersion) || strategyVersion < 1) return json({ ok: false, error: "Phiên bản chiến thuật không hợp lệ" }, 400);
+        if (!validMoney(lossLimit) || !validMoney(amount)) return json({ ok: false, error: "Hạn mức lỗ và số tiền nạp phải là số không âm" }, 400);
+        const bot = await client.startBot({ strategyId, strategyVersion, lossLimit: lossLimit || undefined });
+        let transferred = 0;
+        let transferError = "";
+        if (amount > 0) {
+          // Tiểu khoản của bot mới tạo chưa có tiền: nạp từ tiểu khoản chính.
+          try {
+            await client.transfer({ fromAccountId: await client.masterAccountId(), toAccountId: bot.investorAccountId, amount });
+            transferred = amount;
+          } catch (e) {
+            transferError = errMsg(e);
+          }
+        }
+        await logAvatar(`chạy bot ${bot.strategyName ?? strategyId}${transferred ? `, nạp ${transferred}` : ""}`, !transferError, transferError);
+        return json({ ok: true, bot: pickBot(bot), transferred, transferError });
+      }
+
+      if (route === "bot-stop") {
+        const pwErr = await needPw();
+        if (pwErr) return json({ ok: false, error: pwErr }, 401);
+        const id = String(body.id ?? "").trim();
+        if (!id || id.length > 64) return json({ ok: false, error: "Thiếu mã bot" }, 400);
+        const bot = await client.getBot(id);
+        if (bot.env && bot.env !== wantEnv) return json({ ok: false, error: `Bot này thuộc môi trường ${bot.env === "papertrade" ? "demo" : "tiền thật"}. Hãy đổi chế độ bot cho khớp rồi thử lại.` }, 400);
+        // Entrade không tự đóng vị thế khi dừng bot: đóng các deal đang mở của tiểu khoản bot trước.
+        const deals = await client.accountDeals(bot.investorAccountId);
+        const open = deals.filter((d) => String(d.state ?? "").toUpperCase() === "OPEN");
+        for (const d of open) await client.closeDeal(d.id);
+        const res = await client.stopBot(id);
+        const pending = res.conflict;
+        await logAvatar(`dừng bot ${bot.strategyName ?? id}${open.length ? `, đóng ${open.length} vị thế` : ""}${pending ? " (đang chờ dừng)" : ""}`, true, "");
+        return json({
+          ok: true,
+          pending,
+          closedDeals: open.length,
+          status: res.bot?.status ?? "PENDING_STOP",
+          message: pending
+            ? "Bot đang ở trạng thái chờ dừng vì còn vị thế chưa đóng xong. Đợi vài giây rồi bấm Dừng lần nữa. Entrade chỉ cho dừng bot từ 8h đến 16h ngày giao dịch."
+            : "Đã gửi lệnh dừng. Vài giây sau bot chuyển sang Đã dừng và tiền còn lại tự về tiểu khoản chính.",
+        });
+      }
+
+      if (route === "bot-transfer") {
+        const pwErr = await needPw();
+        if (pwErr) return json({ ok: false, error: pwErr }, 401);
+        const amount = amountOf(body.amount);
+        if (!validMoney(amount) || amount <= 0) return json({ ok: false, error: "Số tiền phải lớn hơn 0" }, 400);
+        if (body.direction !== "in" && body.direction !== "out") return json({ ok: false, error: "Hướng chuyển không hợp lệ" }, 400);
+        // Chỉ cho chuyển với tiểu khoản của đúng các bot của khách trong môi trường hiện tại.
+        const bots = await client.listBots();
+        const bot = bots.find((b) => String(b.investorAccountId) === String(body.botAccountId) && (!b.env || b.env === wantEnv));
+        if (!bot) return json({ ok: false, error: "Không tìm thấy bot này trong môi trường hiện tại" }, 404);
+        const master = await client.masterAccountId();
+        const [from, to] = body.direction === "in" ? [master, bot.investorAccountId] : [bot.investorAccountId, master];
+        await client.transfer({ fromAccountId: from, toAccountId: to, amount });
+        await logAvatar(`${body.direction === "in" ? "nạp" : "rút"} ${amount} ${body.direction === "in" ? "vào" : "từ"} bot ${bot.strategyName ?? bot.id}`, true, "");
+        return json({ ok: true });
+      }
+    } catch (e) {
+      if (route !== "bots" && route !== "strategies") await logAvatar(`${route} lỗi`, false, errMsg(e));
+      return json({ ok: false, error: errMsg(e) }, 502);
+    }
   }
 
   if (route === "regen-key") {

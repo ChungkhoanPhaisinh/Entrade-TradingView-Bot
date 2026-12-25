@@ -43,6 +43,9 @@ export function pickLoan(loans, names, wantedId) {
 export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () => Date.now() }) {
   const demo = String(env.MODE ?? "demo").toLowerCase() !== "real";
   const base = apiBase(demo);
+  const botBase = `${HOST}/${demo ? "papertrade-bot-api" : "bot-api"}`;
+  // Một số API Avatar trả HTTP 200 nhưng nội dung có "status": 400 (ví dụ bot không tồn tại): coi là lỗi.
+  const bodyFailed = (r) => typeof r.data?.status === "number" && r.data.status >= 400;
 
   async function call(method, url, { token, body } = {}) {
     const headers = { "User-Agent": USER_AGENT, "x-channel": "I", channel: "I", Accept: "application/json" };
@@ -70,7 +73,8 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
 
   /** Phiên đã đăng nhập: JWT + investorId, nhớ trong KV tới gần hết hạn để webhook sau không phải đăng nhập lại. */
   async function session(forceRefresh = false) {
-    const key = `session:${demo ? "demo" : "real"}`;
+    // Tài khoản chính giữ khóa cũ; tài khoản thêm sau có khóa riêng để phiên không lẫn nhau.
+    const key = `session:${env.ACCOUNT_ID ? `${env.ACCOUNT_ID}:` : ""}${demo ? "demo" : "real"}`;
     if (!forceRefresh) {
       const cached = await kv.get(key, "json");
       if (cached?.token && cached.exp * 1000 - now() > 5 * 60 * 1000) return cached;
@@ -86,11 +90,12 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
 
   /** Gọi có token; nếu bị 401 thì đăng nhập lại đúng một lần. */
   async function authed(method, urlOf, body) {
+    const bodyOf = (sess) => (typeof body === "function" ? body(sess) : body); // body có thể cần investorId của phiên
     let s = await session();
-    let r = await call(method, urlOf(s), { token: s.token, body });
+    let r = await call(method, urlOf(s), { token: s.token, body: bodyOf(s) });
     if (r.status === 401) {
       s = await session(true);
-      r = await call(method, urlOf(s), { token: s.token, body });
+      r = await call(method, urlOf(s), { token: s.token, body: bodyOf(s) });
     }
     return r;
   }
@@ -176,6 +181,64 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
     recentOrders: async (limit = 30) => recent("derivative/orders", limit),
     /** Danh sách deal gần nhất (mới trước). */
     recentDeals: async (limit = 30) => recent("derivative/deals", limit),
+    // ── Avatar (bot giao dịch của Entrade) ──
+    /** Tiểu khoản chính (MASTER): nơi tiền được nạp sang bot và rút về. */
+    masterAccountId: async () => {
+      const r = await authed("GET", (s) => `${base}/investors/${s.investorId}/investor_account`);
+      if (!r.ok || !r.data?.id) throw fail("Lấy tiểu khoản chính", r);
+      return r.data.id;
+    },
+    listBots: async () => {
+      const r = await authed("GET", (s) => `${botBase}/bots?investorId=${s.investorId}&_start=0&_end=100`);
+      if (!r.ok) throw fail("Lấy danh sách bot", r);
+      return Array.isArray(r.data?.data) ? r.data.data : [];
+    },
+    getBot: async (id) => {
+      const r = await authed("GET", () => `${botBase}/bots/${encodeURIComponent(id)}`);
+      if (!r.ok || bodyFailed(r)) throw fail("Lấy thông tin bot", r);
+      return r.data;
+    },
+    /** Chiến thuật đã tạo (dùng chung cho demo và tiền thật). */
+    listStrategies: async () => {
+      const r = await authed("GET", (s) => `${HOST}/bot-api/strategies?investorId=${s.investorId}&_start=0&_end=100`);
+      if (!r.ok) throw fail("Lấy danh sách chiến thuật", r);
+      return Array.isArray(r.data?.data) ? r.data.data : [];
+    },
+    startBot: async ({ strategyId, strategyVersion, lossLimit }) => {
+      const r = await authed("POST", () => `${botBase}/bots`, (s) => ({
+        env: demo ? "papertrade" : "production",
+        investorId: s.investorId,
+        strategyId,
+        strategyVersion,
+        ...(lossLimit ? { lossLimit } : {}),
+      }));
+      if (!r.ok || bodyFailed(r)) throw fail("Chạy bot", r);
+      return r.data;
+    },
+    /** Dừng bot. Còn vị thế mở thì Entrade trả 409 (bot chuyển PENDING_STOP): báo lại để đóng vị thế rồi dừng lần nữa. */
+    stopBot: async (id) => {
+      const r = await authed("DELETE", () => `${botBase}/bots/${encodeURIComponent(id)}`);
+      if (r.status === 409) return { conflict: true, message: r.data?.message ?? "" };
+      if (!r.ok || bodyFailed(r)) throw fail("Dừng bot", r);
+      return { conflict: false, bot: r.data };
+    },
+    /** Deal của một tiểu khoản (dùng để đóng vị thế của bot trước khi dừng). */
+    accountDeals: async (investorAccountId) => {
+      const r = await authed("GET", () => `${base}/derivative/deals?investorAccountId=${investorAccountId}&_start=0&_end=100&_sort=createdDate&_order=DESC`);
+      if (!r.ok) throw fail("Lấy vị thế của bot", r);
+      return r.data?.data ?? [];
+    },
+    /** Chuyển tiền giữa tiểu khoản chính và tiểu khoản của bot. */
+    transfer: async ({ fromAccountId, toAccountId, amount }) => {
+      const r = await authed("POST", () => `${base}/transactions`, (s) => ({
+        investorId: s.investorId,
+        investorAccountId: fromAccountId,
+        transactionType: "CASH_SUB_TRANSFER_SENT",
+        data: { investorId: s.investorId, investorAccountId: fromAccountId, toInvestorAccountId: toAccountId, amount },
+      }));
+      if (!r.ok || bodyFailed(r)) throw fail("Chuyển tiền", r);
+      return r.data;
+    },
     closeDeal: async (id) => {
       const r = await authed("POST", () => `${base}/derivative/deals/${id}/_close_deal`, {
         orderType: "LO",

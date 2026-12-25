@@ -2,6 +2,8 @@
 
 Bot nhận cảnh báo từ TradingView rồi đặt lệnh **phái sinh trên Entrade**. Mỗi người tự cài bot riêng trong tài khoản Cloudflare của mình, nên mật khẩu Entrade chỉ nằm trong tài khoản của chính bạn.
 
+**Xem hướng dẫn từng màn hình, có hình:** [docs/HUONG_DAN_SU_DUNG.md](docs/HUONG_DAN_SU_DUNG.md)
+
 **Chi phí:** dùng gói miễn phí của Cloudflare, không cần thẻ tín dụng (hạn mức có thể đổi, xem trang giá của Cloudflare). TradingView cần gói trả phí mới có webhook và phải bật xác thực hai lớp (2FA).
 
 ## Phần A. Cài đặt (khoảng 5 phút, không cần gõ lệnh)

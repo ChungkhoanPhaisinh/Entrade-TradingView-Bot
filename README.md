@@ -6,6 +6,9 @@ Bot nhận cảnh báo (webhook) từ **TradingView** và đặt lệnh **phái 
 
 - **Từ bản 1.2.0:** nhiều tài khoản Entrade và nhóm tài khoản (chọn bằng `account`/`group` trong cảnh báo), quản lý bot **Avatar** (xem, dừng & đóng deal, chạy, nạp/rút tiền) ngay trên trang quản trị.
 - **Cài đặt và cách dùng (không cần gõ lệnh):** [HUONG_DAN.md](HUONG_DAN.md)
+- **Hướng dẫn sử dụng chi tiết, có hình từng màn hình:** [docs/HUONG_DAN_SU_DUNG.md](docs/HUONG_DAN_SU_DUNG.md)
+
+![Trang quản trị: tab TradingView](docs/images/06-tradingview-nhom.png)
 - Kiểm tra mã nguồn: `npm test` (Node.js, không cần cài thư viện)
 - Cấu trúc: `src/params.js` (kiểm tra tham số), `src/security.js` (khóa, chống trùng), `src/entrade.js` (gọi Entrade, kể cả Avatar), `src/accounts.js` (nhiều tài khoản, nhóm), `src/trade.js` (đặt lệnh/đóng vị thế), `src/admin.js` + `src/admin_page.js` (trang quản trị), `src/settings.js` + `src/crypto.js` (cài đặt, mã hóa), `src/index.js` (Worker)
 - Mật khẩu Entrade được mã hóa AES-256 trong kho riêng của bạn và không bao giờ hiển thị lại. Không có bí mật nào nằm trong repo.

@@ -72,7 +72,7 @@ export const PAGE_HTML = String.raw`<!doctype html>
   .stat .k { font-size:12px; color:var(--mute); } .stat .v { font-size:17px; font-weight:700; margin-top:2px; }
   .list .li { display:flex; justify-content:space-between; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); }
   .list .li:last-child { border-bottom:0; }
-  .li .l { min-width:0; } .li .t { font-weight:600; } .li .s { font-size:12px; color:var(--mute); word-break:break-word; }
+  .li .l { min-width:0; flex:1 1 0; } .li .t { font-weight:600; } .li .s { font-size:12px; color:var(--mute); word-break:break-word; }
   .li .r { text-align:right; flex:none; font-weight:600; }
   .pos { color:var(--ok); } .neg { color:var(--bad); }
   .tag { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:600; background:#eee; color:#555; }
@@ -748,11 +748,11 @@ function renderBots() {
     if (b.profit !== null && !isNaN(p)) r.appendChild(el('div', p >= 0 ? 'pos' : 'neg', money(p) + ' lãi/lỗ'));
     if (!b.env || b.env === want) {
       var run = b.status === 'RUNNING' || b.status === 'PENDING';
-      var act = el('div', 'row'); act.style.marginTop = '6px';
+      var act = el('div', 'row'); act.style.flexBasis = '100%'; act.style.justifyContent = 'flex-end'; row.style.flexWrap = 'wrap';
       if (run) { var s = el('button', 'sm danger', 'Dừng & đóng deal'); s.onclick = function () { stopBot(b); }; act.appendChild(s); }
       if (run) { var i = el('button', 'sm', 'Nạp tiền'); i.onclick = function () { moveMoney(b, 'in'); }; act.appendChild(i); var o = el('button', 'sm', 'Rút tiền'); o.onclick = function () { moveMoney(b, 'out'); }; act.appendChild(o); }
       var re = el('button', 'sm', 'Chạy lại chiến thuật này'); re.onclick = function () { reuse(b); }; act.appendChild(re);
-      r.appendChild(act);
+      row.appendChild(act);
     }
     box.appendChild(row);
   });

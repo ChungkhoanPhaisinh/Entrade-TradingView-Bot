@@ -5,11 +5,11 @@ import { decryptJson, encryptJson, randomKey } from "./crypto.js";
 const SETTINGS_KEY = "cfg:settings";
 const CREDS_KEY = "cfg:creds";
 const EVENTS_KEY = "cfg:events";
-const MAX_EVENTS = 20;
+export const MAX_EVENTS = 200; // nhật ký đầy thì mục cũ nhất tự bị bỏ
 
 export async function getSettings(kv) {
   const s = await kv.get(SETTINGS_KEY, "json");
-  return { paused: false, mode: null, webhookKey: null, ...(s ?? {}) };
+  return { paused: false, mode: null, webhookKey: null, maxVolume: null, dedupeSeconds: null, ...(s ?? {}) };
 }
 
 export async function saveSettings(kv, patch) {
@@ -28,6 +28,23 @@ export async function ensureWebhookKey(kv, env, settings) {
   const key = randomKey(32);
   await saveSettings(kv, { webhookKey: key });
   return key;
+}
+
+export const LIMIT_RANGES = { maxVolume: [1, 200], dedupeSeconds: [1, 600] };
+
+/** Giới hạn hiệu lực: cài đặt trên trang admin thắng biến MAX_VOLUME / DEDUPE_SECONDS; mặc định 10 và 60. */
+export function limitsOf(env, settings) {
+  const pick = (saved, envVal, def, [lo, hi]) => {
+    for (const v of [saved, envVal]) {
+      const n = Number(v);
+      if (v !== null && v !== undefined && v !== "" && Number.isFinite(n) && n >= lo) return Math.min(Math.floor(n), hi);
+    }
+    return def;
+  };
+  return {
+    maxVolume: pick(settings.maxVolume, env.MAX_VOLUME, 10, LIMIT_RANGES.maxVolume),
+    dedupeSeconds: pick(settings.dedupeSeconds, env.DEDUPE_SECONDS, 60, LIMIT_RANGES.dedupeSeconds),
+  };
 }
 
 /** Chế độ hiệu lực: cài đặt trên trang admin thắng biến MODE; mặc định demo. */
@@ -72,3 +89,11 @@ export async function addEvent(kv, event) {
 }
 
 export const getEvents = async (kv) => (await kv.get(EVENTS_KEY, "json")) ?? [];
+
+/** Xóa nhật ký: không truyền olderThanDays thì xóa hết; có thì chỉ xóa mục cũ hơn số ngày đó. Trả số mục đã xóa. */
+export async function clearEvents(kv, olderThanDays, now = Date.now()) {
+  const list = await getEvents(kv);
+  const keep = olderThanDays > 0 ? list.filter((e) => now - Date.parse(e.t) < olderThanDays * 86400000) : [];
+  await kv.put(EVENTS_KEY, JSON.stringify(keep));
+  return list.length - keep.length;
+}

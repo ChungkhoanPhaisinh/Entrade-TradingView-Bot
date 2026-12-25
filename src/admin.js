@@ -10,11 +10,15 @@ import { PAGE_HTML } from "./admin_page.js";
 import { collectFields, parseRequest } from "./params.js";
 import {
   addEvent,
+  clearEvents,
   clearSessions,
   effectiveEnv,
   ensureWebhookKey,
   getEvents,
   getSettings,
+  limitsOf,
+  LIMIT_RANGES,
+  MAX_EVENTS,
   loadCreds,
   modeOf,
   saveCreds,
@@ -138,9 +142,62 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
       origin: url.origin,
       webhookKey: key,
       keyFromSecret: !!env.WEBHOOK_KEY,
-      maxVolume: Number(env.MAX_VOLUME) || 10,
+      ...limitsOf(env, settings),
+      limitRanges: LIMIT_RANGES,
+      eventsMax: MAX_EVENTS,
       events: await getEvents(kv),
     });
+  }
+
+  // Theo dõi tài khoản: tài sản, sổ lệnh, deal (chỉ đọc). Chỉ giữ các trường cần hiển thị.
+  if (route === "portfolio") {
+    try {
+      const client = makeClient(await effectiveEnv(kv, env, settings));
+      await client.investorId(); // đăng nhập một lần trước, các lệnh gọi sau dùng chung phiên
+      const [bal, orders, deals] = await Promise.all([client.accountBalance(), client.recentOrders(30), client.recentDeals(30)]);
+      const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o?.[k] ?? null]));
+      return json({
+        ok: true,
+        mode: client.demo ? "demo" : "real",
+        balance: pick(bal, ["nav", "availableCash", "totalSecure", "receivable", "maxWithdraw", "totalDerivativeDealSecure", "dealCount", "totalOpenQuantity"]),
+        orders: orders.map((o) =>
+          pick(o, ["id", "createdDate", "symbol", "side", "orderType", "price", "quantity", "fillQuantity", "averagePrice", "orderStatus", "error"])
+        ),
+        deals: deals.map((d) =>
+          pick(d, ["id", "createdDate", "symbol", "side", "openQuantity", "closedQuantity", "averageCostPrice", "stockClosePrice", "positionUnrealizedProfit", "netProfit", "state", "status"])
+        ),
+      });
+    } catch (e) {
+      return json({ ok: false, error: errMsg(e) }, 502);
+    }
+  }
+
+  // Giới hạn an toàn chỉnh trên trang admin (thắng biến môi trường). Ở chế độ tiền thật phải nhập lại mật khẩu quản trị.
+  if (route === "limits") {
+    const next = {};
+    for (const key of ["maxVolume", "dedupeSeconds"]) {
+      if (body[key] === undefined) continue;
+      const n = Number(body[key]);
+      const [lo, hi] = LIMIT_RANGES[key];
+      if (!Number.isInteger(n) || n < lo || n > hi) {
+        return json({ ok: false, error: `${key === "maxVolume" ? "Trần khối lượng" : "Cửa sổ chống trùng"} phải là số nguyên từ ${lo} đến ${hi}` }, 400);
+      }
+      next[key] = n;
+    }
+    if (!Object.keys(next).length) return json({ ok: false, error: "Không có giá trị nào để lưu" }, 400);
+    if (modeOf(env, settings) === "real" && !(await keysMatch(body.password ?? "", env.ADMIN_KEY))) {
+      return json({ ok: false, error: "Đang ở chế độ tiền thật: hãy nhập lại mật khẩu quản trị để đổi giới hạn" }, 401);
+    }
+    const saved = await saveSettings(kv, next);
+    return json({ ok: true, ...limitsOf(env, saved) });
+  }
+
+  // Xóa nhật ký bot (tất cả, hoặc chỉ mục cũ hơn N ngày). Không động tới lệnh đã đặt trên Entrade.
+  if (route === "events-clear") {
+    const days = body.olderThanDays === undefined || body.olderThanDays === null ? 0 : Number(body.olderThanDays);
+    if (!Number.isInteger(days) || days < 0 || days > 3650) return json({ ok: false, error: "Số ngày không hợp lệ" }, 400);
+    const removed = await clearEvents(kv, days);
+    return json({ ok: true, removed, events: await getEvents(kv) });
   }
 
   if (route === "pause") {
@@ -237,7 +294,7 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     }
     const collected = collectFields("https://bot.invalid/", String(body.payload ?? ""));
     if (collected.error) return json({ ok: false, error: collected.error }, 400);
-    const parsed = parseRequest(collected.fields, { maxVolume: Number(env.MAX_VOLUME) || 10 });
+    const parsed = parseRequest(collected.fields, { maxVolume: limitsOf(env, settings).maxVolume });
     if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400);
     let outcome;
     try {

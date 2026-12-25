@@ -10,16 +10,10 @@ import { fingerprint, keysMatch, seenRecently } from "./security.js";
 import { createEntradeClient } from "./entrade.js";
 import { executeRequest } from "./trade.js";
 import { handleAdmin } from "./admin.js";
-import { addEvent, effectiveEnv, getSettings, modeOf, webhookKeyOf } from "./settings.js";
+import { addEvent, effectiveEnv, getSettings, limitsOf, modeOf, webhookKeyOf } from "./settings.js";
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
-
-// Cửa sổ chống trùng (giây), chỉnh bằng biến DEDUPE_SECONDS; mặc định 60, tối đa 600.
-const dedupeSeconds = (env) => {
-  const n = Number(env.DEDUPE_SECONDS);
-  return Number.isFinite(n) && n > 0 ? Math.min(n, 600) : 60;
-};
 
 export async function handleTrade(request, env, ctx, deps = {}) {
   const url = new URL(request.url);
@@ -35,12 +29,21 @@ export async function handleTrade(request, env, ctx, deps = {}) {
   if (!(await keysMatch(given, webhookKeyOf(env, settings)))) return json({ ok: false, error: "Sai khóa" }, 401);
   if (settings.paused) return json({ ok: false, paused: true, error: "Bot đang tạm dừng (bật lại ở trang quản trị)" }, 423);
 
-  const parsed = parseRequest(fields, { maxVolume: Number(env.MAX_VOLUME) || 10 });
-  if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400);
+  const limits = limitsOf(env, settings);
+  const parsed = parseRequest(fields, { maxVolume: limits.maxVolume });
+  if (!parsed.ok) {
+    // Ghi vào nhật ký để khách thấy lý do (TradingView chỉ hiện "400 Bad Request").
+    try {
+      await addEvent(env.STATE, { t: new Date().toISOString(), ok: false, action: fields.action ?? "order", side: null, symbol: fields.symbol ?? null, volume: fields.volume ?? null, price: null, mode: null, orderId: null, error: parsed.error });
+    } catch {
+      /* không để việc ghi nhật ký làm hỏng phản hồi */
+    }
+    return json({ ok: false, error: parsed.error }, 400);
+  }
 
   // Chỉ chống trùng khi webhook có "id". Không có id thì mỗi lần gửi là một tín hiệu mới: hai lệnh giống hệt
   // nhau (hoặc hai lệnh đóng vị thế liên tiếp) là chuyện bình thường, chặn đi sẽ làm lỡ lệnh thật.
-  if (parsed.value.id && (await seenRecently(env.STATE, await fingerprint(parsed.value), dedupeSeconds(env)))) {
+  if (parsed.value.id && (await seenRecently(env.STATE, await fingerprint(parsed.value), limits.dedupeSeconds))) {
     return json({ ok: true, duplicate: true, message: "Yêu cầu trùng, đã bỏ qua" });
   }
 

@@ -125,6 +125,17 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
     return loan;
   }
 
+  /** Lấy một trang dữ liệu gần nhất; thử có sắp xếp trước, lỗi thì lấy rộng hơn và tự sắp xếp. */
+  async function recent(path, limit) {
+    const q = (extra) => (s) => `${base}/${path}?investorId=${s.investorId}&_start=0&${extra}`;
+    let r = await authed("GET", q(`_end=${limit}&_sort=createdDate&_order=DESC`));
+    if (r.ok && Array.isArray(r.data?.data)) return r.data.data;
+    r = await authed("GET", q("_end=1000"));
+    if (!r.ok) throw fail("Lấy dữ liệu", r);
+    const rows = Array.isArray(r.data?.data) ? r.data.data : [];
+    return rows.sort((x, y) => String(y.createdDate).localeCompare(String(x.createdDate))).slice(0, limit);
+  }
+
   return {
     demo,
     resolveSymbol,
@@ -155,6 +166,16 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
       if (!r.ok) throw fail("Lấy danh sách vị thế", r);
       return r.data?.data ?? [];
     },
+    /** Tài sản của tiểu khoản master: NAV, tiền khả dụng, ký quỹ đang dùng... (tài liệu mục 3). */
+    accountBalance: async () => {
+      const r = await authed("GET", (s) => `${base}/account_balances/${s.investorId}`);
+      if (!r.ok) throw fail("Lấy thông tin tài sản", r);
+      return r.data ?? {};
+    },
+    /** Sổ lệnh gần nhất (mới trước). Nếu Entrade không nhận tham số sắp xếp thì lấy rồi tự sắp xếp. */
+    recentOrders: async (limit = 30) => recent("derivative/orders", limit),
+    /** Danh sách deal gần nhất (mới trước). */
+    recentDeals: async (limit = 30) => recent("derivative/deals", limit),
     closeDeal: async (id) => {
       const r = await authed("POST", () => `${base}/derivative/deals/${id}/_close_deal`, {
         orderType: "LO",

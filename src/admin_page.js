@@ -26,6 +26,7 @@ export const PAGE_HTML = String.raw`<!doctype html>
   .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px 18px; }
   .card + .card { margin-top:14px; }
   .grid > .card + .card { margin-top:0; }
+  .grid > div > .card + .card { margin-top:14px; }
   h1 { font-size:20px; margin:0 0 4px; }
   h2 { font-size:15px; margin:0 0 8px; display:flex; align-items:center; gap:8px; }
   .mute { color:var(--mute); font-size:13px; }
@@ -59,6 +60,44 @@ export const PAGE_HTML = String.raw`<!doctype html>
   .hide { display:none; }
   .warnbox { background:#fdecea; border:1px solid #f5c2c0; border-radius:10px; padding:10px 12px; margin:8px 0; font-size:13px; }
   .login { max-width:420px; margin:48px auto; }
+  .plan { padding:12px 14px; background:var(--soft); border-left:4px solid var(--pri); border-radius:10px; }
+  .plan-h { font-size:12px; color:var(--mute); }
+  .plan-do { font-size:16px; font-weight:700; margin-top:2px; }
+  .plan-sub { font-size:13px; color:var(--mute); margin-top:2px; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:8px; }
+  .stat { background:#fafafa; border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+  .stat .k { font-size:12px; color:var(--mute); } .stat .v { font-size:17px; font-weight:700; margin-top:2px; }
+  .list .li { display:flex; justify-content:space-between; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); }
+  .list .li:last-child { border-bottom:0; }
+  .li .l { min-width:0; } .li .t { font-weight:600; } .li .s { font-size:12px; color:var(--mute); word-break:break-word; }
+  .li .r { text-align:right; flex:none; font-weight:600; }
+  .pos { color:var(--ok); } .neg { color:var(--bad); }
+  .tag { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:600; background:#eee; color:#555; }
+  .tag.g { background:#e6f4ea; color:var(--ok); } .tag.r { background:#fdecea; color:var(--bad); } .tag.y { background:#fff4e0; color:var(--warn); }
+  .tabs { overflow-x:auto; white-space:nowrap; scrollbar-width:none; }
+  .tabs::-webkit-scrollbar { display:none; }
+  .tab { flex:none; }
+  @media (max-width:640px) {
+    body { font-size:15px; }
+    .wrap { padding:0 10px 14px; }
+    .bar .in { padding:8px 10px; }
+    .brand .mute { display:none; }
+    .card { padding:14px; border-radius:14px; }
+    input[type=text], input[type=password], input[type=number], textarea { font-size:16px; }
+    button { min-height:42px; }
+    button.sm { min-height:36px; }
+    .tab { padding:10px 12px; min-height:44px; }
+    .urlrow { flex-wrap:wrap; }
+    .urlrow button { width:100%; }
+    .row > button { flex:1 1 auto; }
+    .bar .row { gap:6px; }
+    .bar .row > button { flex:none; min-height:34px; padding:5px 12px; }
+    .stat .v { font-size:15px; }
+    .two { grid-template-columns:1fr 90px; }
+    .code { height:150px; }
+    .seg button { padding:7px 12px; min-height:36px; }
+    .stats { grid-template-columns:1fr 1fr; }
+  }
   .two { display:grid; grid-template-columns:1fr 110px; gap:10px; }
 </style>
 </head>
@@ -88,9 +127,10 @@ export const PAGE_HTML = String.raw`<!doctype html>
 
   <div class="wrap">
     <div class="tabs">
-      <button class="tab" data-tab="acc" onclick="tab('acc')">Tài khoản</button>
+      <button class="tab" data-tab="acc" onclick="tab('acc')">Cài đặt</button>
       <button class="tab" data-tab="tv" onclick="tab('tv')">TradingView</button>
-      <button class="tab" data-tab="log" onclick="tab('log')">Lịch sử lệnh</button>
+      <button class="tab" data-tab="pf" onclick="tab('pf')">Theo dõi</button>
+      <button class="tab" data-tab="log" onclick="tab('log')">Nhật ký bot</button>
       <button class="tab" data-tab="adv" onclick="tab('adv')">Nâng cao</button>
     </div>
 
@@ -132,12 +172,17 @@ export const PAGE_HTML = String.raw`<!doctype html>
           </div>
           <div class="seg" id="seg"></div>
           <textarea id="code" class="code mono" readonly></textarea>
-          <div class="row" style="margin-top:8px;justify-content:space-between">
-            <span class="mute" id="tplDesc"></span>
-            <button class="pri" onclick="copyId('code',this)">Copy nội dung</button>
-          </div>
+          <div class="row" style="margin-top:8px"><button class="pri" onclick="copyId('code',this)">Copy nội dung</button></div>
         </div>
         <div>
+          <div class="card plan">
+            <div class="plan-h">Mẫu đang chọn: <b id="planName"></b></div>
+            <div class="plan-h" style="margin-top:8px">Khi cảnh báo dùng mẫu này chạy, bot sẽ</div>
+            <div class="plan-do" id="planDo"></div>
+            <div class="plan-sub" id="planSub"></div>
+            <div class="row" style="margin-top:10px"><button id="btnTry" onclick="tryTpl()">Thử ngay trên tài khoản demo</button></div>
+            <div id="tryMsg" class="msg"></div>
+          </div>
           <div class="card">
             <h2>Cài cảnh báo trên TradingView</h2>
             <ol class="steps">
@@ -149,24 +194,57 @@ export const PAGE_HTML = String.raw`<!doctype html>
             </ol>
             <div class="mute">Cần TradingView gói trả phí và đã bật xác thực hai lớp (2FA) mới dùng được webhook.</div>
           </div>
-          <div class="card">
-            <h2>Thử mẫu đang chọn</h2>
-            <div class="mute">Bot nhận đúng nội dung này như TradingView gửi và đặt lệnh trên tài khoản <b>demo</b> (lệnh thị trường có thể khớp thật ở demo).</div>
-            <div class="row" style="margin-top:10px"><button id="btnTry" onclick="tryTpl()">Thử gọi (demo)</button></div>
-            <div id="tryMsg" class="msg"></div>
-          </div>
         </div>
+      </div>
+    </div>
+
+    <div id="pane-pf" class="hide">
+      <div class="card">
+        <h2>Tài sản <span id="pfMode" class="badge" style="margin-left:4px"></span><button class="sm" style="margin-left:auto" id="btnPf" onclick="loadPortfolio()">Làm mới</button></h2>
+        <div id="pfMsg" class="msg"></div>
+        <div id="pfBal" class="stats"></div>
+      </div>
+      <div class="card">
+        <h2>Vị thế (deal)</h2>
+        <div id="pfDeals" class="list"></div>
+      </div>
+      <div class="card">
+        <h2>Sổ lệnh gần đây</h2>
+        <div id="pfOrders" class="list"></div>
       </div>
     </div>
 
     <div id="pane-log" class="hide">
       <div class="card">
-        <h2>Lịch sử lệnh gần đây <button class="sm" style="margin-left:auto" onclick="loadState()">Làm mới</button></h2>
+        <h2>Nhật ký bot <span class="mute" style="font-weight:400">(tín hiệu bot đã nhận)</span> <button class="sm" style="margin-left:auto" onclick="loadState()">Làm mới</button></h2>
+        <div class="seg" id="logRange"></div>
+        <div id="logInfo" class="mute"></div>
         <div id="events"></div>
+        <div id="logFull" class="warnbox hide"></div>
+        <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Dọn nhật ký</summary>
+          <div class="mute" style="margin-top:6px">Chỉ xóa nhật ký trong bot, không ảnh hưởng lệnh và vị thế đã đặt trên Entrade. Khi nhật ký đầy, mục cũ nhất tự bị bỏ.</div>
+          <div class="row" style="margin-top:8px">
+            <button class="sm" onclick="clearLog(7)">Xóa mục cũ hơn 7 ngày</button>
+            <button class="sm" onclick="clearLog(30)">Xóa mục cũ hơn 30 ngày</button>
+            <button class="sm danger" onclick="clearLog(0)">Xóa toàn bộ</button>
+          </div>
+          <div id="logMsg" class="msg"></div>
+        </details>
       </div>
     </div>
 
     <div id="pane-adv" class="hide">
+      <div class="card">
+        <h2>Giới hạn an toàn</h2>
+        <div class="mute">Chặn nhầm số lớn từ cảnh báo. Tín hiệu vượt giới hạn bị từ chối và ghi vào Nhật ký bot kèm lý do.</div>
+        <div class="two" style="grid-template-columns:1fr 1fr;margin-top:6px">
+          <div><label for="lmVol">Khối lượng tối đa mỗi lệnh (hợp đồng)</label><input id="lmVol" type="number" min="1" inputmode="numeric"></div>
+          <div><label for="lmDup">Chống trùng khi có "id" (giây)</label><input id="lmDup" type="number" min="1" inputmode="numeric"></div>
+        </div>
+        <div id="lmPwBox" class="hide"><label for="lmPw">Đang ở tiền thật: nhập lại mật khẩu quản trị</label><input id="lmPw" type="password" autocomplete="off"></div>
+        <div class="row" style="margin-top:10px"><button class="pri" onclick="saveLimits()">Lưu giới hạn</button></div>
+        <div id="lmMsg" class="msg"></div>
+      </div>
       <div class="card">
         <h2>Chế độ tiền thật</h2>
         <div class="warnbox"><b>Cẩn thận:</b> ở chế độ tiền thật, mọi cảnh báo TradingView sẽ đặt lệnh thật trên tài khoản Entrade của bạn. Hãy chạy demo ổn định trước. Bạn tự chịu trách nhiệm về lệnh được gửi đi.</div>
@@ -206,9 +284,10 @@ function loadState() {
   });
 }
 function show(app) { $('login').className = 'wrap' + (app ? ' hide' : ''); $('app').className = app ? '' : 'hide'; }
-var TABS = ['acc', 'tv', 'log', 'adv'], curTab = null, curTpl = 0;
+var TABS = ['acc', 'tv', 'pf', 'log', 'adv'], curTab = null, curTpl = 0;
 function tab(name) {
   curTab = name;
+  if (name === 'pf' && S && S.hasCreds) loadPortfolio();
   TABS.forEach(function (t) { $('pane-' + t).className = t === name ? '' : 'hide'; });
   document.querySelectorAll('.tab').forEach(function (b) { b.className = 'tab' + (b.getAttribute('data-tab') === name ? ' on' : ''); });
 }
@@ -230,6 +309,9 @@ function render() {
   $('credsInfo').textContent = S.hasCreds ? ('Đã lưu tài khoản: ' + S.credsUser + (S.credsSource === 'secret' ? ' (đặt bằng secret của Cloudflare)' : '')) : 'Chưa có tài khoản. Hãy nhập bên dưới.';
   $('whUrl').value = S.origin + '/trade/' + S.webhookKey;
   $('btnRegen').disabled = !!S.keyFromSecret;
+  if (document.activeElement !== $('lmVol')) $('lmVol').value = S.maxVolume;
+  if (document.activeElement !== $('lmDup')) $('lmDup').value = S.dedupeSeconds;
+  $('lmPwBox').className = real ? '' : 'hide';
   $('modeReal').className = real ? 'hide' : '';
   $('modeDemo').className = real ? '' : 'hide';
   if (!curTab) tab(S.hasCreds ? 'tv' : 'acc');
@@ -271,6 +353,14 @@ function setMode(m) {
     else say('modeMsg', d.error, false);
   });
 }
+function saveLimits() {
+  var body = { maxVolume: $('lmVol').value, dedupeSeconds: $('lmDup').value };
+  if (S.mode === 'real') body.password = $('lmPw').value;
+  api('limits', body).then(function (d) {
+    if (d.ok) { $('lmPw').value = ''; say('lmMsg', 'Đã lưu: tối đa ' + d.maxVolume + ' hợp đồng mỗi lệnh, chống trùng ' + d.dedupeSeconds + ' giây.', true); loadState(); }
+    else say('lmMsg', d.error, false);
+  });
+}
 function regenKey() {
   if (!confirm('Đổi khóa webhook? Các cảnh báo TradingView hiện có sẽ ngừng chạy cho tới khi bạn dán địa chỉ mới.')) return;
   api('regen-key', {}).then(function (d) { if (d.ok) { say('keyMsg', 'Đã đổi khóa. Hãy copy địa chỉ mới.', true); loadState(); } else say('keyMsg', d.error, false); });
@@ -280,13 +370,16 @@ function cleanSym() { return ($('sym').value || 'VN30F1M').replace(/[^A-Za-z0-9]
 function templates() {
   var s = cleanSym(), v = Math.max(1, parseInt($('vol').value, 10) || 1);
   var q = function (side, extra) { return '{\n  "symbol": "' + s + '",\n  "side": "' + side + '",\n  "type": "MTL",\n  "volume": ' + v + (extra || '') + '\n}'; };
+  var mkt = ' theo giá thị trường';
   return [
-    { n: 'Strategy (khuyên dùng)', d: 'Tự điền mua/bán và khối lượng theo chiến lược. Chỉ dùng với cảnh báo của Strategy.', t: '{\n  "symbol": "' + s + '",\n  "side": "{{strategy.order.action}}",\n  "type": "MTL",\n  "volume": {{strategy.order.contracts}},\n  "close_opposite": true\n}', sample: { '{{strategy.order.action}}': 'buy', '{{strategy.order.contracts}}': String(v) } },
-    { n: 'Mua', d: 'Mua ' + v + ' hợp đồng theo giá thị trường mỗi khi cảnh báo chạy.', t: q('buy') },
-    { n: 'Bán', d: 'Bán ' + v + ' hợp đồng theo giá thị trường mỗi khi cảnh báo chạy.', t: q('sell') },
-    { n: 'Mua, đóng vị thế bán', d: 'Đảo chiều: đóng vị thế bán cũ rồi mua.', t: q('buy', ',\n  "close_opposite": true') },
-    { n: 'Bán, đóng vị thế mua', d: 'Đảo chiều: đóng vị thế mua cũ rồi bán.', t: q('sell', ',\n  "close_opposite": true') },
-    { n: 'Đóng vị thế', d: 'Đóng mọi vị thế đang mở của mã này.', t: '{\n  "action": "close",\n  "symbol": "' + s + '"\n}' }
+    { n: 'Strategy (khuyên dùng)', t: '{\n  "symbol": "' + s + '",\n  "side": "{{strategy.order.action}}",\n  "type": "MTL",\n  "volume": {{strategy.order.contracts}},\n  "close_opposite": true\n}',
+      sample: { '{{strategy.order.action}}': 'buy', '{{strategy.order.contracts}}': String(v) },
+      doo: 'MUA hoặc BÁN ' + s + ' tùy tín hiệu chiến lược gửi', sub: 'Chiều và khối lượng do Strategy tự điền mỗi lần báo, đặt' + mkt + ', và đóng vị thế ngược chiều trước. Bấm thử sẽ giả lập tín hiệu MUA ' + v + ' hợp đồng.' },
+    { n: 'Mua', t: q('buy'), doo: 'MUA ' + v + ' hợp đồng ' + s, sub: 'Đặt' + mkt + ', không đụng tới vị thế đang có.' },
+    { n: 'Bán', t: q('sell'), doo: 'BÁN ' + v + ' hợp đồng ' + s, sub: 'Đặt' + mkt + ', không đụng tới vị thế đang có.' },
+    { n: 'Mua, đóng vị thế bán', t: q('buy', ',\n  "close_opposite": true'), doo: 'ĐÓNG vị thế BÁN đang có, rồi MUA ' + v + ' hợp đồng ' + s, sub: 'Dùng khi tín hiệu mua cũng là lúc thoát lệnh bán cũ (đảo chiều). Mua' + mkt + '.' },
+    { n: 'Bán, đóng vị thế mua', t: q('sell', ',\n  "close_opposite": true'), doo: 'ĐÓNG vị thế MUA đang có, rồi BÁN ' + v + ' hợp đồng ' + s, sub: 'Dùng khi tín hiệu bán cũng là lúc thoát lệnh mua cũ (đảo chiều). Bán' + mkt + '.' },
+    { n: 'Đóng vị thế', t: '{\n  "action": "close",\n  "symbol": "' + s + '"\n}', doo: 'ĐÓNG toàn bộ vị thế đang mở của ' + s, sub: 'Không đặt lệnh mới, chỉ đóng các vị thế đang có của mã này.' }
   ];
 }
 function renderTpl() {
@@ -297,7 +390,12 @@ function renderTpl() {
     b.onclick = function () { curTpl = i; renderTpl(); }; seg.appendChild(b);
   });
   $('code').value = list[curTpl].t;
-  $('tplDesc').textContent = list[curTpl].d;
+  $('planName').textContent = list[curTpl].n;
+  $('planDo').textContent = list[curTpl].doo;
+  $('planSub').textContent = list[curTpl].sub;
+  var real = S.mode === 'real';
+  $('btnTry').disabled = real;
+  if (real) say('tryMsg', 'Đang ở chế độ tiền thật nên không thử mẫu ở đây. Quay về demo ở tab Nâng cao để thử.', false); else if ($('tryMsg').textContent.indexOf('chế độ tiền thật') >= 0) say('tryMsg', '');
 }
 function tryTpl() {
   var it = templates()[curTpl], text = it.t;
@@ -306,8 +404,8 @@ function tryTpl() {
   api('test-payload', { payload: text }).then(function (d) {
     busy(b, false);
     if (d.ok) {
-      var what = d.action === 'close' ? ('đóng vị thế ' + d.symbol + ' (đã đóng ' + (d.closedDeals || 0) + ' vị thế)') : ((d.side === 'NB' ? 'mua ' : 'bán ') + d.symbol + ' x' + d.volume + (d.orderId ? ', mã lệnh ' + d.orderId : ''));
-      say('tryMsg', 'Bot đã xử lý: ' + what + ' [' + (d.mode || 'demo') + ']' + (it.sample ? '. (Thử với mua, khối lượng ' + it.sample['{{strategy.order.contracts}}'] + '.)' : ''), true);
+      var what = d.action === 'close' ? ('đóng ' + (d.closedDeals || 0) + ' vị thế của ' + d.symbol) : ('đặt lệnh ' + (d.side === 'NB' ? 'MUA ' : 'BÁN ') + d.volume + ' ' + d.symbol + (d.orderId ? ' (mã lệnh ' + d.orderId + ')' : '') + (d.closedDeals ? ', đã đóng ' + d.closedDeals + ' vị thế ngược chiều' : ''));
+      say('tryMsg', 'Xong: bot đã ' + what + ' trên tài khoản ' + (d.mode === 'real' ? 'TIỀN THẬT' : 'demo') + '. Xem chi tiết ở tab Theo dõi.', true);
       loadState();
     } else say('tryMsg', d.error, false);
   });
@@ -318,24 +416,77 @@ function copyId(id, btn) {
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { el.select(); document.execCommand('copy'); done(); });
   else { el.select(); document.execCommand('copy'); done(); }
 }
+function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function li(left1, left2, right1, right2, rcls) {
+  var d = el('div', 'li'), l = el('div', 'l'), r = el('div', 'r');
+  l.appendChild(el('div', 't', left1)); if (left2) l.appendChild(el('div', 's', left2));
+  r.appendChild(el('div', rcls || '', right1)); if (right2) r.appendChild(el('div', 's', right2));
+  d.appendChild(l); d.appendChild(r); return d;
+}
+var LOG_RANGES = [['Hôm nay', 1], ['7 ngày', 7], ['30 ngày', 30], ['Tất cả', 0]], logDays = 7, logErrOnly = false;
+function startOfToday() { var d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
 function renderEvents() {
-  var box = $('events'); box.textContent = '';
-  if (!S.events.length) { box.textContent = 'Chưa có lệnh nào.'; box.className = 'mute'; return; }
-  box.className = '';
-  var t = document.createElement('table');
-  var h = document.createElement('tr');
-  ['Thời gian', 'Kết quả', 'Nội dung'].forEach(function (x) { var th = document.createElement('th'); th.textContent = x; h.appendChild(th); });
-  t.appendChild(h);
-  S.events.forEach(function (e) {
-    var tr = document.createElement('tr');
-    var a = document.createElement('td'); a.textContent = new Date(e.t).toLocaleString('vi-VN');
-    var b = document.createElement('td'); b.textContent = e.ok ? 'Thành công' : 'Lỗi'; b.className = e.ok ? 'ok-t' : 'bad-t';
-    var c = document.createElement('td');
-    var what = (e.action === 'close' ? 'Đóng vị thế ' : (e.side === 'NB' ? 'Mua ' : e.side === 'NS' ? 'Bán ' : '')) + (e.symbol || '') + (e.volume ? ' x' + e.volume : '') + (e.price ? ' @' + e.price : '') + (e.mode ? ' [' + e.mode + ']' : '');
-    c.textContent = e.ok ? what + (e.orderId ? ' (lệnh ' + e.orderId + ')' : '') : what + ' – ' + (e.error || '');
-    tr.appendChild(a); tr.appendChild(b); tr.appendChild(c); t.appendChild(tr);
+  var seg = $('logRange'); seg.textContent = '';
+  LOG_RANGES.forEach(function (r) {
+    var b = el('button', r[1] === logDays ? 'on' : '', r[0]); b.onclick = function () { logDays = r[1]; renderEvents(); }; seg.appendChild(b);
   });
-  box.appendChild(t);
+  var eb = el('button', logErrOnly ? 'on' : '', 'Chỉ lỗi'); eb.onclick = function () { logErrOnly = !logErrOnly; renderEvents(); }; seg.appendChild(eb);
+  var since = logDays === 0 ? 0 : (logDays === 1 ? startOfToday() : Date.now() - logDays * 86400000);
+  var rows = S.events.filter(function (e) { return Date.parse(e.t) >= since && (!logErrOnly || !e.ok); });
+  $('logInfo').textContent = 'Hiển thị ' + rows.length + ' / ' + S.events.length + ' mục đang lưu (tối đa ' + S.eventsMax + ').';
+  var full = S.events.length >= S.eventsMax * 0.9;
+  $('logFull').className = 'warnbox' + (full ? '' : ' hide');
+  $('logFull').textContent = full ? 'Nhật ký gần đầy (' + S.events.length + '/' + S.eventsMax + '): các mục cũ nhất sẽ tự bị xóa khi có tín hiệu mới. Có thể dọn sớm ở mục "Dọn nhật ký".' : '';
+  var box = $('events'); box.textContent = ''; box.className = 'list';
+  if (!rows.length) { box.className = 'mute'; box.textContent = S.events.length ? 'Không có mục nào trong khoảng này.' : 'Chưa có tín hiệu nào.'; return; }
+  rows.forEach(function (e) {
+    var what = (e.action === 'close' ? 'Đóng vị thế ' : (e.side === 'NB' ? 'Mua ' : e.side === 'NS' ? 'Bán ' : '')) + (e.symbol || '') + (e.volume ? ' x' + e.volume : '') + (e.price ? ' @' + e.price : '');
+    box.appendChild(li(what, new Date(e.t).toLocaleString('vi-VN') + (e.mode ? ' · ' + e.mode : '') + (e.ok ? (e.orderId ? ' · lệnh ' + e.orderId : '') : ' · ' + (e.error || '')), e.ok ? 'Thành công' : 'Lỗi', '', e.ok ? 'pos' : 'neg'));
+  });
+}
+function clearLog(days) {
+  var msg = days ? 'Xóa các mục nhật ký cũ hơn ' + days + ' ngày?' : 'Xóa TOÀN BỘ nhật ký bot? (Không ảnh hưởng lệnh đã đặt trên Entrade.)';
+  if (!confirm(msg)) return;
+  api('events-clear', days ? { olderThanDays: days } : {}).then(function (d) {
+    if (d.ok) { S.events = d.events; say('logMsg', 'Đã xóa ' + d.removed + ' mục.', true); renderEvents(); } else say('logMsg', d.error, false);
+  });
+}
+
+function money(n) { return n === null || n === undefined || isNaN(Number(n)) ? '–' : Math.round(Number(n)).toLocaleString('vi-VN') + '\u00a0đ'; }
+function num(n) { return n === null || n === undefined || isNaN(Number(n)) ? '–' : Number(n).toLocaleString('vi-VN', { maximumFractionDigits: 2 }); }
+var ST = { PendingNew: ['Chờ gửi', 'y'], New: ['Chờ khớp', 'y'], PartiallyFilled: ['Khớp một phần', 'y'], Filled: ['Đã khớp', 'g'], Rejected: ['Bị từ chối', 'r'], Canceled: ['Đã hủy', ''] };
+function loadPortfolio() {
+  var b = $('btnPf'); busy(b, true); say('pfMsg', 'Đang tải từ Entrade…');
+  api('portfolio', {}).then(function (d) {
+    busy(b, false);
+    if (!d.ok) { say('pfMsg', d.error, false); return; }
+    say('pfMsg', 'Cập nhật lúc ' + new Date().toLocaleTimeString('vi-VN'), true);
+    $('pfMode').textContent = d.mode === 'real' ? 'TIỀN THẬT' : 'DEMO'; $('pfMode').className = 'badge ' + (d.mode === 'real' ? 'b-real' : 'b-demo');
+    var bal = $('pfBal'); bal.textContent = '';
+    [['Tài sản ròng (NAV)', money(d.balance.nav)], ['Tiền khả dụng', money(d.balance.availableCash)], ['Ký quỹ đang dùng', money(d.balance.totalSecure)], ['Lãi/lỗ đã chốt trong ngày', money(d.balance.receivable)]].forEach(function (x) {
+      var s = el('div', 'stat'); s.appendChild(el('div', 'k', x[0])); s.appendChild(el('div', 'v', x[1])); bal.appendChild(s);
+    });
+    var dl = $('pfDeals'); dl.textContent = '';
+    var open = d.deals.filter(function (x) { return x.state === 'OPEN' || x.status === 'ACTIVE'; });
+    if (!open.length) dl.appendChild(el('div', 'mute', 'Không có vị thế đang mở.'));
+    open.forEach(function (x) {
+      var p = Number(x.positionUnrealizedProfit);
+      dl.appendChild(li((x.side === 'NB' ? 'Mua ' : 'Bán ') + x.symbol + ' x' + x.openQuantity, 'Giá vốn ' + num(x.averageCostPrice) + ' · giá hiện tại ' + num(x.stockClosePrice), money(p), 'lãi/lỗ tạm tính', p >= 0 ? 'pos' : 'neg'));
+    });
+    var closed = d.deals.filter(function (x) { return open.indexOf(x) < 0; }).slice(0, 8);
+    if (closed.length) { dl.appendChild(el('div', 'mute', 'Đã đóng gần đây')); closed.forEach(function (x) {
+      var p = Number(x.netProfit);
+      dl.appendChild(li((x.side === 'NB' ? 'Mua ' : 'Bán ') + x.symbol + ' x' + x.closedQuantity, new Date(x.createdDate).toLocaleString('vi-VN'), money(p), 'lãi/lỗ đã chốt', p >= 0 ? 'pos' : 'neg'));
+    }); }
+    var ol = $('pfOrders'); ol.textContent = '';
+    if (!d.orders.length) ol.appendChild(el('div', 'mute', 'Chưa có lệnh nào.'));
+    d.orders.forEach(function (o) {
+      var st = ST[o.orderStatus] || [o.orderStatus || '', ''];
+      var row = li((o.side === 'NB' ? 'Mua ' : 'Bán ') + o.symbol + ' x' + o.quantity, new Date(o.createdDate).toLocaleString('vi-VN') + ' · ' + o.orderType + (o.price ? ' ' + num(o.price) : '') + (o.fillQuantity ? ' · khớp ' + o.fillQuantity + ' @' + num(o.averagePrice) : '') + (o.error ? ' · ' + o.error : ''), st[0], '', '');
+      row.querySelector('.r div').appendChild(el('span', 'tag ' + st[1], '')); row.querySelector('.r div').textContent = ''; row.querySelector('.r div').appendChild(el('span', 'tag ' + st[1], st[0]));
+      ol.appendChild(row);
+    });
+  });
 }
 
 loadState();

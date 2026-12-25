@@ -35,6 +35,9 @@ const fakeClient = (over = {}) => {
     listOrders: async () => [],
     placeOrder: async (o) => (calls.push(["place", o]), { id: 55 }),
     cancelOrder: async (id) => void calls.push(["cancel", id]),
+    accountBalance: async () => ({ nav: 1000000, availableCash: 900000, totalSecure: 100000, receivable: 5, secretField: "x" }),
+    recentOrders: async () => [{ id: 1, side: "NB", symbol: "41I1G9000", quantity: 1, orderStatus: "New", token: "khong-duoc-lo" }],
+    recentDeals: async () => [{ id: 2, side: "NS", symbol: "41I1G9000", openQuantity: 1, state: "OPEN", positionUnrealizedProfit: 10 }],
     ...over,
   };
 };
@@ -223,4 +226,74 @@ test("admin: thử gọi mẫu webhook chạy như TradingView, chỉ ở demo v
   await call(e, "/admin/api/mode", { method: "POST", body: { mode: "real", confirm: "TIEN THAT", password: ADMIN }, cookie });
   const refused = await call(e, "/admin/api/test-payload", { method: "POST", body: { payload }, cookie, deps: { client: fakeClient() } });
   assert.equal(refused.status, 400);
+});
+
+test("admin: theo dõi tài khoản trả tài sản, sổ lệnh, deal và chỉ giữ trường cần hiển thị", async () => {
+  const e = env();
+  const none = await call(e, "/admin/api/portfolio", { method: "POST", body: {}, deps: { client: fakeClient() } });
+  assert.equal(none.status, 401);
+  const { cookie } = await login(e);
+  const r = await (await call(e, "/admin/api/portfolio", { method: "POST", body: {}, cookie, deps: { client: fakeClient() } })).json();
+  assert.equal(r.ok, true);
+  assert.equal(r.balance.nav, 1000000);
+  assert.equal(r.balance.secretField, undefined);
+  assert.equal(r.orders[0].token, undefined);
+  assert.equal(r.orders[0].orderStatus, "New");
+  assert.equal(r.deals[0].state, "OPEN");
+  const bad = await (await call(e, "/admin/api/portfolio", { method: "POST", body: {}, cookie, deps: { client: fakeClient({ accountBalance: async () => { throw new Error("Lấy thông tin tài sản lỗi (HTTP 500)"); } }) } })).json();
+  assert.equal(bad.ok, false);
+});
+
+test("admin: chỉnh trần khối lượng trên trang, có hiệu lực ngay và lệnh bị từ chối được ghi vào nhật ký", async () => {
+  const e = env({ MAX_VOLUME: "10", WEBHOOK_KEY: "khoa-webhook-dai-1234567890" });
+  const { cookie } = await login(e);
+  const send = (volume) =>
+    handleTrade(
+      new Request("https://bot.example/trade/khoa-webhook-dai-1234567890?wait=1", { method: "POST", body: JSON.stringify({ symbol: "VN30F1M", side: "buy", type: "MTL", volume }) }),
+      e,
+      { waitUntil() {} },
+      { client: fakeClient() }
+    );
+  assert.equal((await send(18)).status, 400);
+  let st = await (await call(e, "/admin/api/state", { cookie })).json();
+  assert.match(st.events[0].error, /vượt trần 10/);
+
+  const bad = await call(e, "/admin/api/limits", { method: "POST", body: { maxVolume: 0 }, cookie });
+  assert.equal(bad.status, 400);
+  const ok = await (await call(e, "/admin/api/limits", { method: "POST", body: { maxVolume: 30, dedupeSeconds: 90 }, cookie })).json();
+  assert.equal(ok.maxVolume, 30);
+  assert.equal(ok.dedupeSeconds, 90);
+  assert.equal((await send(18)).status, 200);
+  st = await (await call(e, "/admin/api/state", { cookie })).json();
+  assert.equal(st.maxVolume, 30);
+
+  await call(e, "/admin/api/mode", { method: "POST", body: { mode: "real", confirm: "TIEN THAT", password: ADMIN }, cookie });
+  const noPw = await call(e, "/admin/api/limits", { method: "POST", body: { maxVolume: 50 }, cookie });
+  assert.equal(noPw.status, 401);
+  const withPw = await call(e, "/admin/api/limits", { method: "POST", body: { maxVolume: 50, password: ADMIN }, cookie });
+  assert.equal(withPw.status, 200);
+});
+
+test("admin: nhật ký lưu tối đa 200 mục, dọn theo số ngày hoặc xóa hết", async () => {
+  const e = env();
+  const { cookie } = await login(e);
+  const { addEvent, MAX_EVENTS } = await import("../src/settings.js");
+  assert.equal(MAX_EVENTS, 200);
+  const day = 86400000;
+  await addEvent(e.STATE, { t: new Date(Date.now() - 40 * day).toISOString(), ok: true, action: "order", symbol: "A" });
+  await addEvent(e.STATE, { t: new Date(Date.now() - 10 * day).toISOString(), ok: false, action: "order", symbol: "B", error: "x" });
+  await addEvent(e.STATE, { t: new Date().toISOString(), ok: true, action: "order", symbol: "C" });
+  const bad = await call(e, "/admin/api/events-clear", { method: "POST", body: { olderThanDays: -3 }, cookie });
+  assert.equal(bad.status, 400);
+  const r30 = await (await call(e, "/admin/api/events-clear", { method: "POST", body: { olderThanDays: 30 }, cookie })).json();
+  assert.equal(r30.removed, 1);
+  assert.equal(r30.events.length, 2);
+  const all = await (await call(e, "/admin/api/events-clear", { method: "POST", body: {}, cookie })).json();
+  assert.equal(all.removed, 2);
+  assert.equal(all.events.length, 0);
+  for (let i = 0; i < 205; i++) await addEvent(e.STATE, { t: new Date().toISOString(), ok: true, action: "order", symbol: "S" + i });
+  const st = await (await call(e, "/admin/api/state", { cookie })).json();
+  assert.equal(st.events.length, 200);
+  assert.equal(st.events[0].symbol, "S204");
+  assert.equal(st.eventsMax, 200);
 });

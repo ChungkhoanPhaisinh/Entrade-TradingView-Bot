@@ -50,12 +50,29 @@ export async function executeRequest(client, req) {
 
   let closedDeals = 0;
   let cancelledOrders = 0;
-  if (req.closeOpposite) {
-    const side = opposite(req.side);
-    closedDeals = await closeDeals(client, { symbol, type, side });
-    cancelledOrders = await cancelPending(client, { symbol, type, side });
+  try {
+    if (req.closeOpposite) {
+      const side = opposite(req.side);
+      closedDeals = await closeDeals(client, { symbol, type, side });
+      cancelledOrders = await cancelPending(client, { symbol, type, side });
+    }
+    return await placeNew(client, req, { symbol, type, closedDeals, cancelledOrders });
+  } catch (e) {
+    // Đã đóng vị thế ngược chiều mà bước sau lỗi: ghi lại để báo khách vào Entrade kiểm tra.
+    if (closedDeals || cancelledOrders) e.partial = { closedDeals, cancelledOrders };
+    throw e;
   }
+}
 
+/** Tóm tắt vị thế đang mở thành một dòng ngắn (dùng cho tin Telegram). */
+export function summarizePositions(deals) {
+  const open = (deals ?? []).filter((d) => isActive(d.status) && Number(d.openQuantity ?? 0) > 0);
+  if (!open.length) return "không có vị thế mở";
+  const parts = open.slice(0, 5).map((d) => `${String(d.side).toUpperCase() === "NB" ? "Mua" : "Bán"} ${d.openQuantity} ${d.symbol}${d.averageCostPrice ? ` giá vốn ${d.averageCostPrice}` : ""}`);
+  return parts.join("; ") + (open.length > 5 ? ` (+${open.length - 5})` : "");
+}
+
+async function placeNew(client, req, { symbol, type, closedDeals, cancelledOrders }) {
   const loan = await client.loanFor([type, symbol]);
   const investorId = await client.investorId();
   const order = {

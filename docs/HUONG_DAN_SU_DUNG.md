@@ -104,7 +104,7 @@ Trên mỗi dòng: **Thử đăng nhập** (kiểm tra tài khoản còn dùng �
 
 Cần biết:
 - Các tài khoản trong nhóm chạy **song song**; một tài khoản lỗi (ví dụ thiếu tiền) **không làm các tài khoản khác dừng**. Mỗi tài khoản có một dòng riêng trong Nhật ký.
-- Mỗi nhóm tối đa **5 tài khoản** mặc định (gói Cloudflare miễn phí giới hạn số lời gọi mỗi lần chạy); chỉnh ở tab Nâng cao.
+- Mỗi nhóm tối đa **8 tài khoản** mặc định (gói Cloudflare miễn phí cho khoảng 50 lời gọi ra ngoài mỗi lần chạy; bot nhớ sẵn phiên, mã hợp đồng, gói vay nên mỗi tài khoản thường chỉ tốn 1 lời gọi); chỉnh ở tab Nâng cao.
 - Chế độ demo/tiền thật là **một công tắc chung** cho mọi tài khoản.
 - Một cảnh báo chỉ dùng `account` **hoặc** `group`, không dùng cả hai.
 
@@ -136,9 +136,11 @@ Lưu ý quan trọng:
 ![Tab Nâng cao](images/11-nang-cao.png)
 
 - **Cập nhật bot:** cho biết phiên bản đang dùng và có bản mới không. Cập nhật bằng một nút trên GitHub (tab Actions, workflow **Cập nhật bot**, bấm **Run workflow**). Tài khoản, khóa webhook, mật khẩu và nhật ký **không mất**. Chi tiết: [HUONG_DAN.md, Phần D](../HUONG_DAN.md#phần-d-cập-nhật-bot-lên-bản-mới).
+- **Dữ liệu Entrade đã nhớ** (từ bản 1.4.0): nút "Làm mới dữ liệu Entrade" xóa phiên mã hợp đồng và gói vay bot đã nhớ; chỉ cần bấm sau khi đổi gói vay hoặc khi Entrade đổi mã hợp đồng.
+- **Chỉ đặt lệnh trong phiên khớp lệnh liên tục** (từ bản 1.4.0, tùy chọn, nằm trong thẻ Giới hạn an toàn): bật thì lệnh đặt mới chỉ được nhận 9h00-14h30 thứ Hai đến thứ Sáu. Tín hiệu vào ATO, ATC hoặc ngoài giờ bị chặn và ghi vào Nhật ký. Lệnh đóng vị thế vẫn chạy. Bot không biết ngày nghỉ lễ.
 - **Đăng nhập sẵn lúc 8h30** (từ bản 1.3.0, tùy chọn): token Entrade chỉ sống khoảng 8 giờ; bot vẫn tự đăng nhập khi cần, nhưng bật ô này thì bot đăng nhập trước các tài khoản lúc 8h30 sáng thứ Hai đến thứ Sáu để lệnh đầu tiên trong ngày nhanh hơn. Kết quả ghi ở Nhật ký bot.
 - **Mật khẩu quản trị:** đổi mật khẩu (không ảnh hưởng tài khoản Entrade đã lưu).
-- **Giới hạn an toàn:** trần khối lượng mỗi lệnh (mặc định 10), cửa sổ chống trùng khi cảnh báo có `id` (mặc định 60 giây), số tài khoản tối đa một nhóm (mặc định 5). Tín hiệu vượt giới hạn bị từ chối và ghi vào Nhật ký. Ở tiền thật, đổi giới hạn cần nhập lại mật khẩu.
+- **Giới hạn an toàn:** trần khối lượng mỗi lệnh (mặc định 10), cửa sổ chống trùng khi cảnh báo có `id` (mặc định 60 giây), số tài khoản tối đa một nhóm (mặc định 8). Tín hiệu vượt giới hạn bị từ chối và ghi vào Nhật ký. Ở tiền thật, đổi giới hạn cần nhập lại mật khẩu.
 - **Chế độ tiền thật:** gõ `TIEN THAT` và nhập lại mật khẩu quản trị để chuyển. Chỉ chuyển sau khi demo đã chạy ổn định, và **bắt đầu với khối lượng 1**. Muốn quay lại demo, bấm nút trong cùng mục.
 
 ## 10. Dùng trên điện thoại
@@ -158,6 +160,7 @@ Trang quản trị dùng được trên điện thoại: mở cùng địa chỉ
 **Lỗi thường gặp:**
 | Triệu chứng | Nguyên nhân và cách xử lý |
 |---|---|
+| Nhật ký ghi "Đã chặn: đang phiên ATO/ATC/ngoài giờ" | Bạn đang bật "chỉ đặt lệnh trong phiên khớp lệnh liên tục". Tắt ở tab Nâng cao nếu muốn đặt lệnh ngoài 9h00-14h30. |
 | Nhật ký ghi "vượt trần khối lượng" | `volume` lớn hơn trần ở tab Nâng cao. Giảm khối lượng trong cảnh báo hoặc nâng trần (cẩn thận). |
 | "Không có tài khoản/nhóm tên ..." | Tên trong `account`/`group` không khớp tên ở tab Tài khoản. Kiểm tra chính tả, dấu. |
 | TradingView báo gửi webhook lỗi | Dán lại địa chỉ webhook (có thể đã bấm Đổi khóa); kiểm tra nội dung là JSON hợp lệ. |

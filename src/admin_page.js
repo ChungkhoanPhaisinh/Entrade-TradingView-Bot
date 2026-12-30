@@ -32,7 +32,11 @@ export const PAGE_HTML = String.raw`<!doctype html>
   .mute { color:var(--mute); font-size:13px; }
   .num { display:inline-flex; width:22px; height:22px; align-items:center; justify-content:center; border-radius:50%; background:var(--pri); color:#fff; font-size:12px; font-weight:700; flex:none; }
   label { display:block; font-size:12px; color:var(--mute); margin:8px 0 3px; }
-  input[type=text], input[type=password], input[type=number] { width:100%; padding:9px 12px; border:1px solid var(--line); border-radius:10px; font:inherit; background:#fff; color:var(--ink); }
+  input[type=text], input[type=password], input[type=number], input[type=date] { width:100%; padding:9px 12px; border:1px solid var(--line); border-radius:10px; font:inherit; background:#fff; color:var(--ink); }
+  textarea { width:100%; padding:9px 12px; border:1px solid var(--line); border-radius:10px; font:inherit; background:#fff; color:var(--ink); resize:vertical; }
+  .linkbtn { display:inline-block; padding:9px 18px; border-radius:40px; background:var(--pri); color:#fff; font-weight:600; text-decoration:none; }
+  .rs-bar { height:10px; border-radius:6px; background:#eee; overflow:hidden; margin:4px 0 8px; }
+  .rs-bar i { display:block; height:100%; background:var(--ok); }
   input:focus, textarea:focus { outline:2px solid var(--soft); border-color:var(--pri); }
   .mono { font-family:ui-monospace,Consolas,monospace; font-size:12.5px; }
   button { padding:8px 18px; border:1px solid var(--line); border-radius:40px; background:#fff; font:inherit; font-weight:500; color:var(--ink); cursor:pointer; }
@@ -227,6 +231,7 @@ export const PAGE_HTML = String.raw`<!doctype html>
       <button class="tab" data-tab="av" onclick="tab('av')">Avatar</button>
       <button class="tab" data-tab="log" onclick="tab('log')">Nhật ký bot</button>
       <button class="tab" data-tab="adv" onclick="tab('adv')">Nâng cao</button>
+      <button class="tab" data-tab="help" onclick="tab('help')">Hỗ trợ</button>
     </div>
 
     <div id="pane-acc" class="hide">
@@ -383,8 +388,14 @@ export const PAGE_HTML = String.raw`<!doctype html>
         <div id="logInfo" class="mute" style="margin-top:6px"></div>
         <div id="events"></div>
         <div id="logFull" class="warnbox hide"></div>
+        <details style="margin-top:12px" id="arcBox"><summary style="cursor:pointer;font-weight:600">Nhật ký lưu trữ (xem lại tới <span id="arcDays">400</span> ngày)</summary>
+          <div class="mute" style="margin-top:6px">Mọi tín hiệu còn được lưu theo ngày để xem lại khi cần, kể cả khi đã vượt giới hạn xem nhanh ở trên. Chọn khoảng ngày (tối đa 92 ngày mỗi lần).</div>
+          <div class="row" style="margin-top:8px;align-items:end"><div><label for="arcFrom">Từ ngày</label><input id="arcFrom" type="date"></div><div><label for="arcTo">Đến ngày</label><input id="arcTo" type="date"></div><button class="sm" onclick="loadArchive(false)">Xem</button><button class="sm" onclick="loadArchive(true)">Tải CSV</button></div>
+          <div id="arcMsg" class="msg"></div>
+          <div id="arcList"></div>
+        </details>
         <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Dọn nhật ký</summary>
-          <div class="mute" style="margin-top:6px">Chỉ xóa nhật ký trong bot, không ảnh hưởng lệnh và vị thế đã đặt trên Entrade. Khi nhật ký đầy, mục cũ nhất tự bị bỏ.</div>
+          <div class="mute" style="margin-top:6px">Chỉ xóa phần xem nhanh ở trên, không xóa nhật ký lưu trữ và không ảnh hưởng lệnh, vị thế đã đặt trên Entrade. Khi phần xem nhanh đầy, mục cũ nhất tự bị bỏ khỏi đó nhưng vẫn còn trong nhật ký lưu trữ.</div>
           <div class="row" style="margin-top:8px">
             <button class="sm" onclick="clearLog(7)">Xóa mục cũ hơn 7 ngày</button>
             <button class="sm" onclick="clearLog(30)">Xóa mục cũ hơn 30 ngày</button>
@@ -395,6 +406,20 @@ export const PAGE_HTML = String.raw`<!doctype html>
       </div>
     </div>
 
+    <div id="pane-help" class="hide">
+      <div class="card">
+        <h2>Hỗ trợ và liên hệ tác giả</h2>
+        <div class="mute">Cần hỗ trợ cài đặt, gặp lỗi hoặc muốn trao đổi thêm: nhắn tác giả qua Zalo.</div>
+        <div class="row" style="margin-top:10px"><a class="linkbtn" href="https://zalo.me/84936316128" target="_blank" rel="noopener noreferrer">Nhắn Zalo cho tác giả</a></div>
+        <div class="mute" style="margin-top:10px">Báo lỗi hoặc đề xuất tính năng: <a href="https://github.com/ChungkhoanPhaisinh/Entrade-TradingView-Bot/issues" target="_blank" rel="noopener noreferrer">GitHub của dự án</a>. Đừng gửi mật khẩu, khóa hay địa chỉ webhook có chứa khóa của bạn cho bất kỳ ai.</div>
+      </div>
+      <div class="card" style="text-align:center">
+        <h2>Mời tác giả một ly cà phê</h2>
+        <div class="mute">Bot này miễn phí và mã nguồn mở. Nếu thấy hữu ích, bạn có thể mời tác giả ly cà phê để có thêm động lực duy trì và hỗ trợ thêm. Hoàn toàn tự nguyện.</div>
+        <img src="/qr-cafe.jpg" alt="Mã QR mời tác giả ly cà phê" style="width:260px;max-width:80%;margin-top:12px;border-radius:12px;border:1px solid var(--line)">
+        <div class="mute" style="margin-top:6px">Mở ứng dụng ngân hàng hoặc ví và quét mã.</div>
+      </div>
+    </div>
     <div id="pane-adv" class="hide">
       <div class="card" id="updCard">
         <h2>Cập nhật bot</h2>
@@ -407,6 +432,53 @@ export const PAGE_HTML = String.raw`<!doctype html>
         <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="chkUpd" onchange="setUpdCheck()" style="width:auto"> Tự báo khi có bản mới (chỉ đọc số phiên bản công khai trên GitHub, không gửi dữ liệu của bạn)</label>
         <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="chkPre" onchange="setPreLogin()" style="width:auto"> Đăng nhập sẵn lúc 8h30 sáng các ngày trong tuần (giờ Việt Nam), để lệnh đầu tiên trong ngày không phải chờ đăng nhập. Tùy chọn: bot vẫn tự đăng nhập khi cần.</label>
         <div class="mute" id="preInfo" style="font-size:12px;margin-top:4px"></div>
+      </div>
+      <div class="card">
+        <h2>Dữ liệu Entrade đã nhớ</h2>
+        <div class="mute">Để mỗi cảnh báo chỉ tốn một lời gọi tới Entrade, bot nhớ sẵn phiên đăng nhập (khoảng 8 giờ), danh sách mã hợp đồng (12 giờ) và gói vay (24 giờ). Thường bạn không phải làm gì. Bấm nút dưới đây sau khi bạn <b>đổi gói vay</b> hoặc khi Entrade <b>đổi mã hợp đồng</b> và lệnh bị từ chối; lần đặt lệnh kế tiếp sẽ lấy dữ liệu mới.</div>
+        <div class="row" style="margin-top:10px"><button onclick="refreshCache()">Làm mới dữ liệu Entrade</button></div>
+        <div id="rcMsg" class="msg"></div>
+      </div>
+      <div class="card">
+        <h2>Báo qua Telegram</h2>
+        <div class="mute">Khi lệnh lỗi hoặc bị chặn, bot nhắn cho bạn ngay để bạn vào Entrade xử lý. Token bot được mã hóa, không hiển thị lại.</div>
+        <div id="tgState" class="mute" style="margin-top:6px"></div>
+        <details style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">Cách tạo bot Telegram (1 phút)</summary>
+          <ol class="mute" style="margin:6px 0 0 18px;padding:0">
+            <li>Trong Telegram, nhắn <b>@BotFather</b>, gõ <b>/newbot</b>, đặt tên. Nó trả về <b>token</b> (dạng 123456789:AAH...).</li>
+            <li>Nhắn một tin bất kỳ cho bot mới tạo của bạn (bấm Start).</li>
+            <li>Lấy <b>Chat ID</b> của bạn: nhắn <b>@userinfobot</b>, nó trả về số id. Muốn báo vào nhóm thì thêm bot vào nhóm; Chat ID của nhóm bắt đầu bằng dấu trừ.</li>
+            <li>Dán token và Chat ID vào đây, bấm Kết nối. Bot sẽ gửi một tin thử.</li>
+          </ol>
+        </details>
+        <div class="two" style="grid-template-columns:1fr 1fr;margin-top:8px">
+          <div><label for="tgTok">Token bot</label><input id="tgTok" type="password" autocomplete="off" placeholder="123456789:AAH..."></div>
+          <div><label for="tgChat">Chat ID</label><input id="tgChat" type="text" autocomplete="off" placeholder="ví dụ 123456789"></div>
+        </div>
+        <div class="row" style="margin-top:10px"><button class="pri" onclick="tgSave()">Kết nối Telegram</button><button onclick="tgTest()" id="btnTgTest">Gửi tin thử</button><button class="danger" onclick="tgClear()" id="btnTgClear">Gỡ kết nối</button></div>
+        <div class="two" style="grid-template-columns:1fr 1fr;margin-top:10px">
+          <div><label for="tgMode">Báo khi nào</label><select id="tgMode" onchange="tgSettings()"><option value="errors">Chỉ khi lỗi hoặc bị chặn (khuyên dùng)</option><option value="all">Mọi lệnh (kể cả thành công)</option><option value="off">Tắt</option></select></div>
+        </div>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="tgPos" onchange="tgSettings()" style="width:auto"> Kèm vị thế đang mở của tài khoản sau mỗi lệnh (tốn thêm 1 lời gọi mỗi tài khoản)</label>
+        <div id="tgMsg" class="msg"></div>
+      </div>
+      <div class="card">
+        <h2>Chốt chặn: địa chỉ lạ và ngày nghỉ</h2>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="gdIp" style="width:auto"> Chỉ nhận cảnh báo từ địa chỉ IP của TradingView</label>
+        <div class="mute">TradingView công bố 4 địa chỉ gửi webhook: <b id="gdTv"></b>. Bật thì địa chỉ khác bị chặn (HTTP 403) và ghi vào Nhật ký, kể cả khi có đúng khóa. Khi tự thử bằng curl hoặc từ máy khác, hãy thêm địa chỉ IP của bạn ở ô dưới. Nếu TradingView đổi địa chỉ, thêm địa chỉ mới vào đó.</div>
+        <label for="gdExtra" style="margin-top:8px">Địa chỉ IP cho phép thêm (mỗi dòng một địa chỉ)</label>
+        <textarea id="gdExtra" rows="2" placeholder="203.0.113.5"></textarea>
+        <label for="gdDates" style="margin-top:8px">Ngày nghỉ, không đặt lệnh mới (mỗi dòng một ngày, dạng năm-tháng-ngày)</label>
+        <textarea id="gdDates" rows="3" placeholder="2027-02-08"></textarea>
+        <div class="mute">Ví dụ ngày nghỉ lễ của sàn. Bot không tự biết ngày lễ nên bạn tự thêm. Lệnh đóng vị thế vẫn chạy.</div>
+        <div id="gdPwBox" class="hide"><label for="gdPw">Đang ở tiền thật: nhập lại mật khẩu quản trị</label><input id="gdPw" type="password" autocomplete="off"></div>
+        <div class="row" style="margin-top:10px"><button class="pri" onclick="saveGuards()">Lưu chốt chặn</button></div>
+        <div id="gdMsg" class="msg"></div>
+      </div>
+      <div class="card">
+        <h2>Lời gọi ra ngoài mỗi lần chạy</h2>
+        <div class="mute">Gói Cloudflare miễn phí cho khoảng <b id="rsLimit">50</b> lời gọi ra ngoài (Entrade, Telegram) mỗi lần chạy. Gần chạm giới hạn thì giảm số tài khoản trong nhóm, tắt "kèm vị thế", hoặc nâng gói Cloudflare.</div>
+        <div id="rsBox" style="margin-top:8px"></div>
       </div>
       <div class="card" id="pwCard">
         <h2>Mật khẩu quản trị</h2>
@@ -425,9 +497,11 @@ export const PAGE_HTML = String.raw`<!doctype html>
           <div><label for="lmDup">Chống trùng khi có "id" (giây)</label><input id="lmDup" type="number" min="1" inputmode="numeric"></div>
           <div><label for="lmGrp">Số tài khoản tối đa trong một nhóm</label><input id="lmGrp" type="number" min="1" inputmode="numeric"></div>
         </div>
-        <div class="mute">Gói Cloudflare miễn phí giới hạn số lời gọi mỗi lần chạy, nên nhóm lớn có thể chạy không hết; mặc định 5.</div>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="chkSes" style="width:auto"> Chỉ đặt lệnh trong phiên khớp lệnh liên tục (9h00-14h30, thứ Hai đến thứ Sáu)</label>
+        <div class="mute">Bật thì tín hiệu gửi vào phiên ATO, ATC hoặc ngoài giờ bị chặn và ghi vào Nhật ký bot. Lệnh đóng vị thế vẫn chạy bình thường. Bot không biết ngày nghỉ lễ.</div>
+        <div class="mute">Gói Cloudflare miễn phí cho khoảng 50 lời gọi ra ngoài mỗi lần chạy. Mỗi tài khoản thường tốn 1 lời gọi (đặt lệnh), nhiều hơn nếu bật đóng vị thế ngược chiều hoặc dữ liệu nhớ đã hết hạn; mặc định 8 tài khoản mỗi nhóm.</div>
         <div id="lmPwBox" class="hide"><label for="lmPw">Đang ở tiền thật: nhập lại mật khẩu quản trị</label><input id="lmPw" type="password" autocomplete="off"></div>
-        <div class="row" style="margin-top:10px"><button class="pri" onclick="saveLimits()">Lưu giới hạn</button></div>
+        <div class="row" style="margin-top:10px"><button class="pri" onclick="saveLimits()">Lưu</button></div>
         <div id="lmMsg" class="msg"></div>
       </div>
       <div class="card">
@@ -495,6 +569,78 @@ function checkVersion() {
     } else b.className = 'card welcome hide';
   });
 }
+function tgSave() {
+  api('telegram-save', { token: $('tgTok').value, chatId: $('tgChat').value }).then(function (d) {
+    if (d.ok) { $('tgTok').value = ''; $('tgChat').value = ''; say('tgMsg', 'Đã kết nối. Kiểm tra Telegram, bot vừa gửi một tin thử.', true); loadState(); } else say('tgMsg', d.error, false);
+  });
+}
+function tgTest() { api('telegram-test', {}).then(function (d) { say('tgMsg', d.ok ? 'Đã gửi tin thử, kiểm tra Telegram.' : d.error, !!d.ok); }); }
+function tgClear() {
+  if (!confirm('Gỡ kết nối Telegram? Bot sẽ không báo tin nữa.')) return;
+  api('telegram-clear', {}).then(function (d) { say('tgMsg', d.ok ? 'Đã gỡ kết nối.' : d.error, !!d.ok); loadState(); });
+}
+function tgSettings() {
+  api('telegram-settings', { mode: $('tgMode').value, positions: $('tgPos').checked }).then(function (d) { say('tgMsg', d.ok ? 'Đã lưu cách báo tin.' : d.error, !!d.ok); });
+}
+function lines(id) { return $(id).value.split(/[\s,;]+/).filter(Boolean); }
+function saveGuards() {
+  var body = { ipFilter: $('gdIp').checked, extraIps: lines('gdExtra'), blockedDates: lines('gdDates') };
+  if (S.mode === 'real') body.password = $('gdPw').value;
+  api('guards', body).then(function (d) {
+    if (d.ok) { $('gdPw').value = ''; say('gdMsg', 'Đã lưu chốt chặn.', true); loadState(); } else say('gdMsg', d.error, false);
+  });
+}
+function renderRunStats() {
+  var R = S.runStats || {}, box = $('rsBox'); box.textContent = ''; $('rsLimit').textContent = R.limit || 50;
+  var rows = [['Lần chạy gần nhất', R.last], ['Nhiều nhất trong ngày', R.dayMax], ['Nhiều nhất từ trước tới nay', R.allMax]];
+  var any = false;
+  rows.forEach(function (r) {
+    var x = r[1]; if (!x) return; any = true;
+    var pct = Math.min(100, Math.round(x.calls / (R.limit || 50) * 100));
+    var line = el('div', '', ''); line.appendChild(el('span', '', r[0] + ': ')); line.appendChild(el('b', pct >= 80 ? 'neg' : '', x.calls + ' / ' + (R.limit || 50) + ' lời gọi'));
+    line.appendChild(el('span', 'mute', ' · ' + (x.kind === 'cron' ? 'lịch 8h30' : 'cảnh báo') + ' · ' + x.accounts + ' tài khoản · ' + new Date(x.t).toLocaleString('vi-VN')));
+    var bar = el('div', 'rs-bar', ''); var i = el('i', '', ''); i.style.width = pct + '%'; if (pct >= 80) i.style.background = 'var(--bad)'; else if (pct >= 50) i.style.background = 'var(--warn)'; bar.appendChild(i);
+    box.appendChild(line); box.appendChild(bar);
+  });
+  if (!any) box.appendChild(el('div', 'mute', 'Chưa có lần chạy nào được ghi nhận. Số liệu hiện sau cảnh báo đầu tiên.'));
+}
+function renderAdvExtras() {
+  var T = S.telegram || {};
+  $('tgState').textContent = T.configured ? 'Đã kết nối Telegram (chat ' + T.chat + ').' : 'Chưa kết nối Telegram.';
+  $('btnTgTest').className = T.configured ? '' : 'hide'; $('btnTgClear').className = T.configured ? 'danger' : 'hide';
+  $('tgMode').value = T.mode || 'errors'; $('tgPos').checked = !!T.positions;
+  $('gdTv').textContent = (S.tradingviewIps || []).join(', ');
+  if (document.activeElement !== $('gdExtra')) $('gdExtra').value = (S.extraIps || []).join('\n');
+  if (document.activeElement !== $('gdDates')) $('gdDates').value = (S.blockedDates || []).join('\n');
+  $('gdIp').checked = !!S.ipFilter; $('gdPwBox').className = S.mode === 'real' ? '' : 'hide';
+  $('arcDays').textContent = S.archiveDays || 400;
+  renderRunStats();
+}
+function ymd(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+function csvCell(v) { var s = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+function loadArchive(csv) {
+  if (!$('arcFrom').value) $('arcFrom').value = ymd(new Date(Date.now() - 6 * 86400000));
+  if (!$('arcTo').value) $('arcTo').value = ymd(new Date());
+  say('arcMsg', 'Đang tải…');
+  api('log-archive', { from: $('arcFrom').value, to: $('arcTo').value }).then(function (d) {
+    if (!d.ok) { say('arcMsg', d.error, false); return; }
+    say('arcMsg', d.events.length + ' mục trong khoảng đã chọn.', true);
+    if (csv) {
+      var head = ['Thời điểm', 'Kết quả', 'Việc', 'Chiều', 'Mã', 'Khối lượng', 'Loại lệnh', 'Giá', 'Chế độ', 'Tài khoản', 'Mã lệnh', 'Lỗi'];
+      var out = [head.join(',')].concat(d.events.map(function (e) {
+        return [e.t, e.ok ? 'thành công' : 'lỗi', e.action, e.side, e.symbol, e.volume, e.orderType, e.price, e.mode, e.account, e.orderId, e.error].map(csvCell).join(',');
+      }));
+      var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + out.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+      a.download = 'nhat-ky-' + $('arcFrom').value + '_' + $('arcTo').value + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+      return;
+    }
+    var box = $('arcList'); box.textContent = ''; var last = '';
+    d.events.forEach(function (e) { var dl = dayLabel(e.t); if (dl !== last) { box.appendChild(el('div', 'day', dl)); last = dl; } box.appendChild(evCard(e)); });
+  });
+}
+function refreshCache() {
+  api('refresh-cache', {}).then(function (d) { say('rcMsg', d.ok ? 'Đã xóa dữ liệu đã nhớ. Lệnh kế tiếp sẽ lấy dữ liệu mới từ Entrade.' : d.error, !!d.ok); });
+}
 function setPreLogin() {
   api('prelogin', { enabled: $('chkPre').checked }).then(function (d) {
     if (!d.ok) $('preInfo').textContent = d.error;
@@ -509,7 +655,7 @@ function doChangePw() {
     if (d.ok) { $('pwOld').value = ''; $('pwNew').value = ''; $('pwNew2').value = ''; say('pwMsg', 'Đã đổi mật khẩu.', true); } else say('pwMsg', d.error, false);
   });
 }
-var TABS = ['acc', 'tv', 'pf', 'ac', 'av', 'log', 'adv'], curTab = null, curTpl = 0;
+var TABS = ['acc', 'tv', 'pf', 'ac', 'av', 'log', 'adv', 'help'], curTab = null, curTpl = 0;
 function tab(name) {
   curTab = name;
   if (name === 'pf' && S && S.hasCreds) loadPortfolio();
@@ -542,11 +688,12 @@ function render() {
   if (document.activeElement !== $('lmVol')) $('lmVol').value = S.maxVolume;
   if (document.activeElement !== $('lmDup')) $('lmDup').value = S.dedupeSeconds;
   if (document.activeElement !== $('lmGrp')) $('lmGrp').value = S.maxGroup;
+  $('chkSes').checked = !!S.sessionOnly;
   $('lmPwBox').className = real ? '' : 'hide';
   $('modeReal').className = real ? 'hide' : '';
   $('modeDemo').className = real ? '' : 'hide';
   if (!curTab) tab(S.hasCreds ? 'tv' : 'acc');
-  renderSelectors(); renderAccounts(); renderTpl(); renderEvents();
+  renderSelectors(); renderAccounts(); renderTpl(); renderEvents(); renderAdvExtras();
 }
 
 function saveCreds() {
@@ -585,7 +732,7 @@ function setMode(m) {
   });
 }
 function saveLimits() {
-  var body = { maxVolume: $('lmVol').value, dedupeSeconds: $('lmDup').value, maxGroup: $('lmGrp').value };
+  var body = { maxVolume: $('lmVol').value, dedupeSeconds: $('lmDup').value, maxGroup: $('lmGrp').value, sessionOnly: $('chkSes').checked };
   if (S.mode === 'real') body.password = $('lmPw').value;
   api('limits', body).then(function (d) {
     if (d.ok) { $('lmPw').value = ''; say('lmMsg', 'Đã lưu: tối đa ' + d.maxVolume + ' hợp đồng mỗi lệnh, chống trùng ' + d.dedupeSeconds + ' giây.', true); loadState(); }

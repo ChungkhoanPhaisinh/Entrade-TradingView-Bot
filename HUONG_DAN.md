@@ -83,7 +83,7 @@ Một bot đặt được lệnh cho nhiều tài khoản Entrade (ví dụ củ
 Lưu ý:
 - Với nhóm, các tài khoản chạy song song; một tài khoản lỗi (ví dụ thiếu tiền) **không làm các tài khoản khác dừng lại**. Mỗi tài khoản có một dòng riêng trong Nhật ký bot.
 - Chế độ demo/tiền thật là **một công tắc chung** cho tất cả tài khoản.
-- Gói Cloudflare miễn phí giới hạn số lời gọi ra ngoài mỗi lần chạy nên mỗi nhóm mặc định tối đa **5 tài khoản** (chỉnh ở tab Nâng cao, nhưng nhóm lớn có thể chạy không hết trên gói miễn phí).
+- Gói Cloudflare miễn phí cho khoảng **50 lời gọi ra ngoài** mỗi lần chạy. Từ bản 1.4.0, bot nhớ sẵn phiên đăng nhập, danh sách mã hợp đồng và gói vay, nên mỗi tài khoản thường chỉ tốn **1 lời gọi** (đặt lệnh). Dữ liệu nhớ hết hạn (hoặc bạn bấm "Làm mới dữ liệu Entrade") thì lệnh đầu tiên tốn khoảng 4 lời gọi mỗi tài khoản; bật đóng vị thế ngược chiều thì tốn thêm vài lời gọi. Vì vậy mỗi nhóm mặc định tối đa **8 tài khoản** (chỉnh ở tab Nâng cao; nhóm lớn hơn có thể chạy không hết trên gói miễn phí).
 - Chống trùng theo `id` tính riêng từng tài khoản.
 
 ## Quản lý Avatar (bot của Entrade, từ bản 1.2.0)
@@ -95,6 +95,16 @@ Tab **Avatar** cho xem và điều khiển bot Avatar của từng tài khoản 
 - Chỉ thao tác với bot cùng môi trường với chế độ của bot (demo hoặc tiền thật). Ở tiền thật phải nhập lại mật khẩu quản trị, và gõ `TIEN THAT` khi chạy bot mới. Hạn mức lỗ chỉ là ngưỡng để bot tự dừng, lỗ thực tế có thể lớn hơn khi giá chạy nhanh.
 - Việc tạo hoặc sửa chiến thuật vẫn làm trên Entrade.
 - Hãy thử trên **demo** trước. Mỗi thao tác Avatar được ghi vào Nhật ký bot.
+
+## Dữ liệu Entrade được nhớ sẵn (từ bản 1.4.0)
+Để nhanh và đỡ tốn lời gọi, bot nhớ: phiên đăng nhập (khoảng 8 giờ), danh sách mã hợp đồng (12 giờ), gói vay của từng tài khoản (24 giờ). Nếu bật **Đăng nhập sẵn lúc 8h30**, bot nạp sẵn tất cả những thứ này mỗi sáng. Bạn thường không phải làm gì. Chỉ khi bạn **đổi gói vay** hoặc Entrade **đổi mã hợp đồng** mà lệnh bị từ chối thì vào tab **Nâng cao**, bấm **Làm mới dữ liệu Entrade**. Khi Entrade từ chối một lệnh, bot cũng tự xóa dữ liệu nhớ để lệnh kế tiếp lấy mới (bot không tự đặt lại lệnh bị từ chối).
+
+## Chỉ đặt lệnh trong phiên khớp lệnh liên tục (tùy chọn, từ bản 1.4.0)
+Để tránh tín hiệu TradingView gửi nhầm giờ (ví dụ vào phiên ATO, ATC hoặc ngoài giờ), vào tab **Nâng cao**, mục **Giới hạn an toàn**, tích **Chỉ đặt lệnh trong phiên khớp lệnh liên tục**, rồi bấm **Lưu**. Khi bật:
+- Lệnh đặt mới chỉ được nhận từ **9h00 đến 14h30, thứ Hai đến thứ Sáu** (giờ Việt Nam). Ngoài khung này bot **không gửi gì lên Entrade**, ghi vào Nhật ký bot lý do "Đã chặn: đang phiên ATO/ATC/ngoài giờ", và TradingView nhận mã lỗi 422.
+- Lệnh **đóng vị thế** (`action=close`) vẫn chạy bình thường, vì Entrade tự xử lý việc đóng.
+- Bot chỉ dựa vào giờ và thứ trong tuần, **không biết ngày nghỉ lễ** (ngày lễ sàn đóng cửa nên lệnh vẫn bị sàn từ chối).
+- Ở tiền thật, đổi tùy chọn này cần nhập lại mật khẩu quản trị. Mặc định tắt.
 
 ## Đăng nhập sẵn lúc 8h30 (tùy chọn, từ bản 1.3.0)
 Token đăng nhập Entrade chỉ có hạn khoảng 8 giờ. Bot **tự đăng nhập lại khi cần**, nên bạn không phải làm gì; chỉ là cảnh báo đầu tiên mỗi sáng sẽ chậm hơn khoảng 1 giây. Nếu muốn lệnh đầu tiên nhanh hơn, vào tab **Nâng cao**, tích **Đăng nhập sẵn lúc 8h30 sáng các ngày trong tuần**. Cloudflare sẽ đánh thức bot lúc 8h30 (giờ Việt Nam, thứ Hai đến thứ Sáu) để đăng nhập sẵn mọi tài khoản; kết quả ghi vào **Nhật ký bot** (nếu mật khẩu Entrade đã đổi, bạn thấy lỗi ngay buổi sáng thay vì lúc có lệnh). Bot đang tạm dừng thì không đăng nhập sẵn. Tối đa 10 tài khoản mỗi lần (giới hạn gói miễn phí). Bản cài cũ cần cập nhật lên 1.3.0 mới có lịch này.
@@ -144,3 +154,15 @@ Không có `?wait=1`, bot trả ngay `202 accepted` rồi đặt lệnh ở nề
 ```powershell
 npm test
 ```
+
+## Báo Telegram, chốt chặn và nhật ký lưu trữ (bản 1.4.0)
+
+**Báo qua Telegram** (tab Nâng cao): tạo bot bằng @BotFather, dán token và Chat ID, bấm "Kết nối Telegram" (bot gửi một tin thử). Mặc định chỉ báo khi lệnh **lỗi hoặc bị chặn**; có thể chọn báo mọi lệnh, hoặc kèm vị thế đang mở. Mỗi tín hiệu chỉ một tin dù gửi cho cả nhóm. Trường hợp đã **đóng vị thế ngược chiều nhưng đặt lệnh mới lỗi**, tin báo ghi rõ để bạn vào Entrade xử lý ngay. Token được mã hóa và không hiển thị lại.
+
+**Chặn địa chỉ lạ**: bật "Chỉ nhận cảnh báo từ địa chỉ IP của TradingView" (4 địa chỉ TradingView công bố: 52.89.214.238, 34.212.75.30, 54.218.53.128, 52.32.178.7). IP khác bị chặn (HTTP 403) và ghi nhật ký. Khi tự thử từ máy mình, thêm IP của bạn vào ô "Địa chỉ IP cho phép thêm". Bot không tự biết ngày lễ: tự thêm **ngày nghỉ** (năm-tháng-ngày) để chặn lệnh đặt mới; lệnh đóng vị thế vẫn chạy.
+
+**Lời gọi ra ngoài mỗi lần chạy**: tab Nâng cao hiện số lời gọi lần gần nhất, nhiều nhất trong ngày và từ trước tới nay so với giới hạn 50 của gói Cloudflare miễn phí. Từ 80% trở lên bot kèm cảnh báo trong tin Telegram.
+
+**Nhật ký lưu trữ**: ngoài 200 mục xem nhanh, mọi tín hiệu được lưu theo ngày (tối đa 400 ngày). Tab Nhật ký, mục "Nhật ký lưu trữ": chọn khoảng ngày để xem hoặc tải CSV. Lưu ý: mỗi tín hiệu tốn thêm 1 lần ghi KV (gói miễn phí cho khoảng 1000 lần ghi mỗi ngày).
+
+**Hỗ trợ**: tab Hỗ trợ có kênh Zalo tác giả (https://zalo.me/84936316128) và mã QR mời cà phê.

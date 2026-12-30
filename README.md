@@ -4,6 +4,7 @@ Bot nhận cảnh báo (webhook) từ **TradingView** và đặt lệnh **phái 
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/ChungkhoanPhaisinh/Entrade-TradingView-Bot)
 
+- **Từ bản 1.4.0:** tùy chọn "chỉ đặt lệnh trong phiên khớp lệnh liên tục" (9h00-14h30), chặn tín hiệu gửi nhầm vào ATO/ATC/ngoài giờ.
 - **Từ bản 1.3.0:** tùy chọn đăng nhập sẵn lúc 8h30 sáng các ngày trong tuần (Cloudflare Cron Trigger).
 - **Từ bản 1.2.0:** nhiều tài khoản Entrade và nhóm tài khoản (chọn bằng `account`/`group` trong cảnh báo), quản lý bot **Avatar** (xem, dừng & đóng deal, chạy, nạp/rút tiền) ngay trên trang quản trị.
 - **Cài đặt và cách dùng (không cần gõ lệnh):** [HUONG_DAN.md](HUONG_DAN.md)
@@ -20,3 +21,6 @@ Mã nguồn dùng tự do theo giấy phép MIT ([LICENSE](LICENSE)): dùng, s�
 Nếu bot hữu ích với bạn, hãy tặng repo một ⭐ hoặc liên hệ [phaisinh.online](https://phaisinh.online) để được ghi nhận. Đây là lời mong, không phải điều kiện bắt buộc.
 
 **Cảnh báo:** đây là phần mềm đặt lệnh bằng tiền thật, cung cấp "nguyên trạng", không bảo đảm. Hãy thử kỹ ở chế độ demo trước và tự chịu trách nhiệm với lệnh của mình. Không phải khuyến nghị đầu tư.
+
+## Mới ở 1.4.0
+Báo lỗi qua Telegram, chặn IP lạ (theo địa chỉ TradingView công bố), chặn ngày nghỉ tự cài, nhật ký lưu trữ theo ngày (xem/tải CSV), bộ đếm lời gọi so với giới hạn Cloudflare, tab Hỗ trợ (Zalo https://zalo.me/84936316128, QR cà phê). Chi tiết: `HUONG_DAN.md`.

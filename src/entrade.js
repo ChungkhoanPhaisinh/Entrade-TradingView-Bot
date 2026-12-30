@@ -80,6 +80,14 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
   const fail = (what, r) =>
     new EntradeError(`${what} lỗi (HTTP ${r.status})${r.data?.message ? `: ${r.data.message}` : ""}`, r.status);
 
+  // Dữ liệu ít đổi được nhớ trong KV để mỗi cảnh báo chỉ tốn đúng một lời gọi (đặt lệnh):
+  // phiên đăng nhập (~8 giờ), danh sách hợp đồng (12 giờ), gói vay của từng tài khoản (24 giờ).
+  // Làm mới: nút "Làm mới dữ liệu Entrade" ở tab Nâng cao, lịch 8h30, hoặc tự xóa khi Entrade từ chối một lệnh.
+  const scope = env.ACCOUNT_ID ? `${env.ACCOUNT_ID}:` : "";
+  const loansKey = `loans:${scope}${demo ? "demo" : "real"}`;
+  const DERIVATIVES_TTL = 12 * 3600;
+  const LOANS_TTL = 24 * 3600;
+
   async function login() {
     if (!env.ENTRADE_USER || !env.ENTRADE_PASSWORD) throw new EntradeError("Chưa đặt secret ENTRADE_USER / ENTRADE_PASSWORD", 500);
     const r = await call("POST", AUTH_URL, { retry: true, body: { username: env.ENTRADE_USER, password: env.ENTRADE_PASSWORD } });
@@ -90,7 +98,7 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
   /** Phiên đã đăng nhập: JWT + investorId, nhớ trong KV tới gần hết hạn để webhook sau không phải đăng nhập lại. */
   async function session(forceRefresh = false) {
     // Tài khoản chính giữ khóa cũ; tài khoản thêm sau có khóa riêng để phiên không lẫn nhau.
-    const key = `session:${env.ACCOUNT_ID ? `${env.ACCOUNT_ID}:` : ""}${demo ? "demo" : "real"}`;
+    const key = `session:${scope}${demo ? "demo" : "real"}`;
     if (!forceRefresh) {
       const cached = await kv.get(key, "json");
       if (cached?.token && cached.exp * 1000 - now() > 5 * 60 * 1000) return cached;
@@ -131,17 +139,34 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
           type: String(d.type ?? "").toUpperCase(),
           marketPrice: Number.isFinite(Number(d.marketPrice)) ? Number(d.marketPrice) : null,
         }));
-      await kv.put(key, JSON.stringify(list), { expirationTtl: 3600 });
+      await kv.put(key, JSON.stringify(list), { expirationTtl: DERIVATIVES_TTL });
     }
     const hit = list.find((d) => d.type === want) ?? list.find((d) => d.symbol === want);
     if (hit) return { symbol: hit.symbol, type: hit.type, marketPrice: hit.marketPrice ?? null };
     throw new EntradeError(`Mã ${want} không có trong danh sách hợp đồng phái sinh Entrade`, 400);
   }
 
-  async function loanFor(names) {
+  /** Danh sách gói vay của tài khoản; dùng bản đã nhớ trừ khi yêu cầu lấy mới. */
+  async function loansList({ fresh = false } = {}) {
+    if (!fresh) {
+      const cached = await kv.get(loansKey, "json");
+      if (Array.isArray(cached)) return cached;
+    }
     const r = await authed("GET", (s) => `${base}/investors/${s.investorId}/derivative_margin_portfolios`);
     if (!r.ok) throw fail("Lấy gói vay", r);
-    const loan = pickLoan(r.data?.data, names, env.LOAN_ID);
+    const list = Array.isArray(r.data?.data) ? r.data.data : [];
+    await kv.put(loansKey, JSON.stringify(list), { expirationTtl: LOANS_TTL });
+    return list;
+  }
+
+  /** Nạp sẵn dữ liệu ít đổi (danh sách hợp đồng và gói vay) để lệnh đầu tiên trong ngày không phải gọi thêm. */
+  async function warm({ contracts = true } = {}) {
+    if (contracts) await resolveSymbol("VN30F1M", { fresh: true }).catch(() => {}); // danh sách hợp đồng dùng chung, chỉ cần lấy một lần
+    await loansList({ fresh: true });
+  }
+
+  async function loanFor(names) {
+    const loan = pickLoan(await loansList(), names, env.LOAN_ID);
     if (!loan) throw new EntradeError("Không tìm thấy gói vay phù hợp (đặt biến LOAN_ID nếu có nhiều gói)", 400);
     return loan;
   }
@@ -161,6 +186,7 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
     demo,
     resolveSymbol,
     loanFor,
+    warm,
     placeOrder: async (order) => {
       let r;
       try {
@@ -170,16 +196,16 @@ export function createEntradeClient({ fetch: doFetch = fetch, kv, env, now = () 
         if (e instanceof EntradeError && e.status === 0) e.message += ". Chưa rõ lệnh đã được đặt chưa: hãy kiểm tra tab Theo dõi trước khi đặt lại";
         throw e;
       }
-      if (!r.ok) throw fail("Đặt lệnh", r);
+      if (!r.ok) {
+        // Entrade từ chối: có thể do mã hợp đồng hoặc gói vay đã nhớ bị cũ. Xóa để lệnh sau lấy lại (KHÔNG tự đặt lại lệnh này).
+        if (r.status >= 400 && r.status < 500 && r.status !== 401) await Promise.all([kv.delete(loansKey), kv.delete("derivatives")]);
+        throw fail("Đặt lệnh", r);
+      }
       return r.data;
     },
     investorId: async () => (await session()).investorId,
     /** Danh sách gói vay (để trang admin báo "đăng nhập được"). */
-    listLoans: async () => {
-      const r = await authed("GET", (s) => `${base}/investors/${s.investorId}/derivative_margin_portfolios`);
-      if (!r.ok) throw fail("Lấy gói vay", r);
-      return Array.isArray(r.data?.data) ? r.data.data : [];
-    },
+    listLoans: () => loansList({ fresh: true }),
     listOrders: async () => {
       const r = await authed("GET", (s) => `${base}/derivative/orders?investorId=${s.investorId}&_start=0&_end=100000`);
       if (!r.ok) throw fail("Lấy danh sách lệnh", r);

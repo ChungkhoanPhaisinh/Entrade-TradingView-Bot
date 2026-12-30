@@ -8,11 +8,16 @@
 import { collectFields, parseRequest } from "./params.js";
 import { fingerprint, keysMatch, seenRecently } from "./security.js";
 import { createEntradeClient } from "./entrade.js";
-import { executeRequest } from "./trade.js";
+import { executeRequest, summarizePositions } from "./trade.js";
+import { ipAllowed } from "./ipcheck.js";
+import { countingFetch, recordRun, SUBREQUEST_LIMIT } from "./stats.js";
+import { describeRun, loadTelegram, sendTelegram, shouldNotify } from "./notify.js";
 import { handleAdmin } from "./admin.js";
+import { tradingSession } from "./session.js";
+import { qrResponse } from "./qr.js";
 import { runPreLogin } from "./prelogin.js";
 import { envFor, loadAccounts, resolveTargets } from "./accounts.js";
-import { addEvent, effectiveEnv, getSettings, limitsOf, modeOf, webhookKeyOf, withAdminSecret } from "./settings.js";
+import { addEvent, effectiveEnv, getSettings, limitsOf, modeOf, vnDay, webhookKeyOf, withAdminSecret } from "./settings.js";
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
@@ -39,11 +44,51 @@ export async function handleTrade(request, env, ctx, deps = {}) {
     } catch {
       /* không để việc ghi nhật ký làm hỏng phản hồi */
     }
+    // Báo Telegram (nếu khách đã cài) để biết tín hiệu bị chặn hoặc sai; không để lỗi gửi tin ảnh hưởng phản hồi.
+    try {
+      if (shouldNotify(settings.tgMode, true)) {
+        const tg = await loadTelegram(env.STATE, (await withAdminSecret(env.STATE, env)).ADMIN_KEY);
+        if (tg) await sendTelegram(tg, `⚠️ Tín hiệu bị từ chối: ${error}\n${fields.symbol ?? ""} ${fields.side ?? ""} ${fields.volume ?? ""}`.trim(), deps.fetch);
+      }
+    } catch {
+      /* bỏ qua */
+    }
   };
   const parsed = parseRequest(fields, { maxVolume: limits.maxVolume });
   if (!parsed.ok) {
     await logRejected(parsed.error);
     return json({ ok: false, error: parsed.error }, 400);
+  }
+
+  // Chặn địa chỉ lạ: chỉ làm sau khi khóa đúng, để người dò khóa bậy không làm đầy nhật ký.
+  if (settings.ipFilter) {
+    const ip = request.headers.get("cf-connecting-ip") ?? "";
+    if (!ipAllowed(ip, settings.extraIps)) {
+      const error = `Đã chặn: địa chỉ ${ip || "không rõ"} không nằm trong danh sách được phép gọi webhook (TradingView hoặc địa chỉ bạn thêm ở tab Nâng cao).`;
+      await logRejected(error);
+      return json({ ok: false, blocked: true, error }, 403);
+    }
+  }
+
+  // Ngày nghỉ do khách tự cài (ví dụ ngày lễ): chặn lệnh đặt mới, lệnh đóng vị thế vẫn chạy.
+  if (parsed.value.action === "order" && Array.isArray(settings.blockedDates) && settings.blockedDates.length) {
+    const today = vnDay(new Date(deps.now?.() ?? Date.now()).toISOString());
+    if (settings.blockedDates.includes(today)) {
+      const error = `Đã chặn: hôm nay (${today}) nằm trong danh sách ngày nghỉ bạn đã cài ở tab Nâng cao.`;
+      await logRejected(error);
+      return json({ ok: false, blocked: true, error }, 422);
+    }
+  }
+
+  // Tùy chọn của khách: chỉ đặt lệnh trong phiên khớp lệnh liên tục, chặn tín hiệu gửi nhầm vào ATO/ATC/ngoài giờ.
+  // Chỉ chặn lệnh đặt mới; lệnh đóng vị thế (close) vẫn chạy vì Entrade tự xử lý.
+  if (settings.sessionOnly && parsed.value.action === "order") {
+    const ses = (deps.session ?? tradingSession)(deps.now?.() ?? Date.now());
+    if (!ses.continuous) {
+      const error = `Đã chặn: đang ${ses.name}, bạn đang bật "chỉ đặt lệnh trong phiên khớp lệnh liên tục" (9h00-14h30). Tắt ở tab Nâng cao nếu muốn đặt lệnh ngoài phiên này.`;
+      await logRejected(error);
+      return json({ ok: false, blocked: true, error }, 422);
+    }
   }
 
   // Tài khoản nhận lệnh: "account" (một tài khoản) hoặc "group" (cả nhóm); không có thì dùng tài khoản chính.
@@ -67,14 +112,27 @@ export async function handleTrade(request, env, ctx, deps = {}) {
     if (!targets.length) return json({ ok: true, duplicate: true, message: "Yêu cầu trùng, đã bỏ qua" });
   }
 
+  // Đếm lời gọi ra ngoài của lần chạy này (Entrade + Telegram) để khách thấy còn cách giới hạn bao xa.
+  const [cfetch, counter] = countingFetch(deps.fetch);
+  let tg = null;
+  const wantPositions = () => !!tg && !!settings.tgPositions;
+
   const runOne = async (account, eff) => {
     let outcome;
+    let client;
     try {
-      const client = deps.clientFor?.(account) ?? deps.client ?? createEntradeClient({ kv: env.STATE, env: envFor(eff, account) });
+      client = deps.clientFor?.(account) ?? deps.client ?? createEntradeClient({ fetch: cfetch, kv: env.STATE, env: envFor(eff, account) });
       outcome = { ok: true, ...(await executeRequest(client, parsed.value)) };
     } catch (e) {
       // Chỉ ghi thông báo lỗi, không ghi token/mật khẩu.
-      outcome = { ok: false, error: String(e?.message ?? e) };
+      outcome = { ok: false, error: String(e?.message ?? e), partial: e?.partial ?? null };
+    }
+    if (wantPositions() && client) {
+      try {
+        outcome.positions = summarizePositions(await client.listDeals());
+      } catch {
+        /* không lấy được vị thế thì bỏ qua dòng này */
+      }
     }
     console.log(JSON.stringify({ account: account.name, ...outcome }));
     return outcome;
@@ -109,9 +167,21 @@ export async function handleTrade(request, env, ctx, deps = {}) {
 
   const run = async () => {
     const eff = await effectiveEnv(env.STATE, adminEnv, settings);
+    if (settings.tgMode !== "off") tg = await loadTelegram(env.STATE, adminEnv.ADMIN_KEY).catch(() => null);
     // Chạy song song: một tài khoản lỗi không chặn các tài khoản khác.
     const results = await Promise.all(targets.map((t) => runOne(t, eff)));
     for (let i = 0; i < targets.length; i++) await logOutcome(targets[i], results[i]);
+    // Báo Telegram một tin gộp cho cả lần chạy (một lời gọi, dù nhóm có nhiều tài khoản).
+    try {
+      const named = results.map((r, i) => ({ ...r, account: targets[i].name }));
+      if (tg && shouldNotify(settings.tgMode, named.some((r) => !r.ok))) {
+        const text = describeRun({ mode: results.find((r) => r.mode)?.mode ?? modeOf(env, settings), results: named, v: parsed.value, calls: counter.n + 1, limit: SUBREQUEST_LIMIT });
+        await sendTelegram(tg, text, cfetch);
+      }
+      await recordRun(env.STATE, { kind: "webhook", calls: counter.n, accounts: targets.length });
+    } catch {
+      /* thông báo và thống kê không được làm hỏng việc đặt lệnh */
+    }
     if (results.length === 1) return results[0];
     return { ok: results.every((r) => r.ok), results: results.map((r, i) => ({ account: targets[i].name, ...r })) };
   };
@@ -131,6 +201,7 @@ export default {
     const { pathname } = new URL(request.url);
     if (pathname === "/") return Response.redirect(new URL("/admin", request.url).toString(), 302);
     if (pathname === "/admin" || pathname.startsWith("/admin/")) return handleAdmin(request, env, ctx);
+    if (pathname === "/qr-cafe.jpg") return qrResponse();
     if (pathname === "/health") return json({ ok: true, mode: modeOf(env, await getSettings(env.STATE)) });
     if (pathname === "/trade" || pathname.startsWith("/trade/")) {
       if (request.method !== "POST" && request.method !== "GET") return json({ ok: false, error: "Chỉ nhận POST hoặc GET" }, 405);

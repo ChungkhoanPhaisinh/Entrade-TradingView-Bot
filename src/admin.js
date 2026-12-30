@@ -6,6 +6,9 @@ import { makeSession, randomKey, verifySession } from "./crypto.js";
 import { keysMatch } from "./security.js";
 import { createEntradeClient } from "./entrade.js";
 import { executeRequest } from "./trade.js";
+import { TRADINGVIEW_IPS, isIp } from "./ipcheck.js";
+import { clearTelegram, loadTelegram, maskChat, saveTelegram, sendTelegram, validChat, validToken } from "./notify.js";
+import { getRunStats } from "./stats.js";
 import { envFor, findAccount, loadAccounts, MAIN_NAME, MAX_ACCOUNTS, MAX_NAME, normalizeGroups, publicAccounts, saveExtra } from "./accounts.js";
 import { PAGE_HTML } from "./admin_page.js";
 import { compareVersions, latestVersion, UPSTREAM_REPO, VERSION } from "./version.js";
@@ -14,9 +17,12 @@ import {
   addEvent,
   clearEvents,
   clearSessions,
+  clearEntradeCache,
   effectiveEnv,
   ensureWebhookKey,
   getEvents,
+  getArchive,
+  ARCHIVE_DAYS,
   getSettings,
   limitsOf,
   LIMIT_RANGES,
@@ -55,7 +61,7 @@ const html = (body, status = 200) =>
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy":
-        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
       ...SECURITY_HEADERS,
     },
   });
@@ -183,6 +189,17 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
       version: VERSION,
       checkUpdates: settings.checkUpdates !== false,
       preLogin: !!settings.preLogin,
+      sessionOnly: !!settings.sessionOnly,
+      ipFilter: !!settings.ipFilter,
+      extraIps: settings.extraIps ?? [],
+      tradingviewIps: TRADINGVIEW_IPS,
+      blockedDates: settings.blockedDates ?? [],
+      telegram: await (async () => {
+        const tg = await loadTelegram(kv, env.ADMIN_KEY);
+        return { configured: !!tg, chat: tg ? maskChat(tg.chatId) : null, mode: settings.tgMode ?? "errors", positions: !!settings.tgPositions };
+      })(),
+      runStats: await getRunStats(kv),
+      archiveDays: ARCHIVE_DAYS,
       cronLast: await kv.get("cron:last"),
       upstreamRepo: UPSTREAM_REPO,
       minPassword: MIN_PASSWORD,
@@ -232,6 +249,7 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
       }
       next[key] = n;
     }
+    if (typeof body.sessionOnly === "boolean") next.sessionOnly = body.sessionOnly;
     if (!Object.keys(next).length) return json({ ok: false, error: "Không có giá trị nào để lưu" }, 400);
     if (modeOf(env, settings) === "real" && !(await checkPw(body.password))) {
       return json({ ok: false, error: "Đang ở chế độ tiền thật: hãy nhập lại mật khẩu quản trị để đổi giới hạn" }, 401);
@@ -267,6 +285,60 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
   if (route === "update-check") {
     await saveSettings(kv, { checkUpdates: body.enabled !== false });
     return json({ ok: true, checkUpdates: body.enabled !== false });
+  }
+
+  // Xóa dữ liệu Entrade đã nhớ (danh sách hợp đồng, gói vay) khi khách vừa đổi gói vay hoặc muốn lấy mới.
+  if (route === "refresh-cache") {
+    await clearEntradeCache(kv, (await loadAccounts(kv, env)).map((a) => a.id));
+    return json({ ok: true });
+  }
+
+  // ── Telegram: báo lỗi và trạng thái ──
+  if (route === "telegram-save") {
+    const token = String(body.token ?? "").trim();
+    const chatId = String(body.chatId ?? "").trim();
+    if (!validToken(token)) return json({ ok: false, error: "Token bot Telegram chưa đúng dạng (ví dụ 123456789:AAH...). Lấy từ @BotFather." }, 400);
+    if (!validChat(chatId)) return json({ ok: false, error: "Chat ID phải là số (nhóm thì bắt đầu bằng dấu trừ) hoặc @tên-kênh" }, 400);
+    // Gửi thử TRƯỚC khi lưu để khách biết ngay có đúng không.
+    const sent = await sendTelegram({ token, chatId }, "✅ Bot Entrade đã kết nối Telegram. Từ giờ lệnh lỗi sẽ được báo ở đây.", deps.fetch ?? fetch);
+    if (!sent.ok) return json({ ok: false, error: sent.error }, 400);
+    await saveTelegram(kv, env.ADMIN_KEY, token, chatId);
+    return json({ ok: true, chat: maskChat(chatId) });
+  }
+  if (route === "telegram-test") {
+    const tg = await loadTelegram(kv, env.ADMIN_KEY);
+    if (!tg) return json({ ok: false, error: "Chưa cấu hình Telegram" }, 400);
+    const sent = await sendTelegram(tg, "🔔 Tin thử từ Bot Entrade.", deps.fetch ?? fetch);
+    return json(sent.ok ? { ok: true } : { ok: false, error: sent.error }, sent.ok ? 200 : 400);
+  }
+  if (route === "telegram-settings") {
+    const mode = ["off", "errors", "all"].includes(body.mode) ? body.mode : "errors";
+    await saveSettings(kv, { tgMode: mode, tgPositions: body.positions === true });
+    return json({ ok: true });
+  }
+  if (route === "telegram-clear") {
+    await clearTelegram(kv);
+    return json({ ok: true });
+  }
+
+  // ── Chặn địa chỉ lạ và ngày nghỉ ──
+  if (route === "guards") {
+    const extra = [...new Set((Array.isArray(body.extraIps) ? body.extraIps : []).map((s) => String(s).trim()).filter(Boolean))];
+    if (extra.length > 50 || extra.some((s) => !isIp(s))) return json({ ok: false, error: "Địa chỉ IP thêm vào chưa đúng dạng (ví dụ 203.0.113.5), tối đa 50 địa chỉ" }, 400);
+    const dates = [...new Set((Array.isArray(body.blockedDates) ? body.blockedDates : []).map((s) => String(s).trim()).filter(Boolean))].sort();
+    const badDate = (s) => !/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`)) || new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) !== s;
+    if (dates.length > 400 || dates.some(badDate)) return json({ ok: false, error: "Ngày nghỉ phải theo dạng năm-tháng-ngày (ví dụ 2027-02-08), tối đa 400 ngày" }, 400);
+    if (modeOf(env, settings) === "real" && !(await checkPw(body.password))) {
+      return json({ ok: false, error: "Đang ở chế độ tiền thật: hãy nhập lại mật khẩu quản trị để đổi các chốt chặn này" }, 401);
+    }
+    await saveSettings(kv, { ipFilter: body.ipFilter === true, extraIps: extra, blockedDates: dates });
+    return json({ ok: true });
+  }
+
+  // ── Nhật ký lưu trữ theo ngày ──
+  if (route === "log-archive") {
+    const r = await getArchive(kv, String(body.from ?? ""), String(body.to ?? ""));
+    return r.error ? json({ ok: false, error: r.error }, 400) : json({ ok: true, events: r.events });
   }
 
   if (route === "prelogin") {

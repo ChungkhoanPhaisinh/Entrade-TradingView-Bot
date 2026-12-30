@@ -52,3 +52,54 @@ test("lịch Cloudflare được ghi dấu lần gọi gần nhất kể cả kh
   await runPreLogin(env, { clientFor: () => ({ investorId: async () => {} }) });
   assert.ok(await env.STATE.get(CRON_KEY));
 });
+
+// ── nhớ dữ liệu ít đổi: mỗi cảnh báo chỉ tốn một lời gọi ──
+function counting(extra = {}) {
+  const calls = [];
+  const fetch = async (url, init) => {
+    const key = `${init.method} ${new URL(url).pathname}`;
+    calls.push(key);
+    if (extra[key]) return extra[key](init);
+    if (key.includes("/auth")) return resp(200, { token: jwt() });
+    if (key.endsWith("/investors/_me")) return resp(200, { investorId: 7 });
+    if (key.endsWith("/entrade-api/derivatives")) return resp(200, { data: [{ symbol: "41I1G9000", type: "VN30F1M" }] });
+    if (key.endsWith("derivative_margin_portfolios")) return resp(200, { data: [{ id: 5, portfolio: [{ symbol: "VN30F1M" }] }] });
+    if (key.endsWith("/derivative/orders")) return resp(200, { id: 1 });
+    return resp(200, { data: [] });
+  };
+  const kv = makeKv();
+  const mk = () => createEntradeClient({ fetch, kv, env: { MODE: "demo", ENTRADE_USER: "u", ENTRADE_PASSWORD: "p" } });
+  return { calls, kv, mk };
+}
+const order = async (c) => {
+  const { symbol, type } = await c.resolveSymbol("VN30F1M");
+  const loan = await c.loanFor([type, symbol]);
+  return c.placeOrder({ symbol, bankMarginPortfolioId: loan.id });
+};
+
+test("lệnh thứ hai chỉ tốn đúng 1 lời gọi (đặt lệnh), không đăng nhập/tra mã/gói vay lại", async () => {
+  const { calls, mk } = counting();
+  await order(mk());
+  const before = calls.length;
+  await order(mk());
+  assert.equal(calls.length - before, 1);
+  assert.match(calls.at(-1), /POST .*derivative\/orders/);
+});
+
+test("Entrade từ chối lệnh (4xx) thì xóa dữ liệu đã nhớ để lệnh sau lấy mới, không tự đặt lại", async () => {
+  const { calls, mk } = counting({ "POST /papertrade-entrade-api/derivative/orders": () => resp(400, { message: "sai" }) });
+  await assert.rejects(order(mk()));
+  const posts = calls.filter((c) => c.endsWith("derivative/orders")).length;
+  assert.equal(posts, 1);
+  const before = calls.length;
+  await assert.rejects(order(mk()));
+  assert.ok(calls.slice(before).some((c) => c.endsWith("/entrade-api/derivatives")), "phải lấy lại danh sách hợp đồng");
+  assert.ok(calls.slice(before).some((c) => c.endsWith("derivative_margin_portfolios")), "phải lấy lại gói vay");
+});
+
+test("nạp sẵn: lấy danh sách hợp đồng một lần cho cả nhóm, gói vay cho từng tài khoản", async () => {
+  const { calls, mk } = counting();
+  await mk().warm({ contracts: true });
+  await mk().warm({ contracts: false });
+  assert.equal(calls.filter((c) => c.endsWith("/entrade-api/derivatives")).length, 1);
+});

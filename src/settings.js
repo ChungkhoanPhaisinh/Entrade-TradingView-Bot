@@ -10,7 +10,7 @@ export const MAX_EVENTS = 200; // nhật ký đầy thì mục cũ nhất tự b
 
 export async function getSettings(kv) {
   const s = await kv.get(SETTINGS_KEY, "json");
-  return { paused: false, mode: null, webhookKey: null, maxVolume: null, dedupeSeconds: null, checkUpdates: true, preLogin: false, maxGroup: null, groups: [], ...(s ?? {}) };
+  return { paused: false, mode: null, webhookKey: null, maxVolume: null, dedupeSeconds: null, checkUpdates: true, preLogin: false, sessionOnly: false, ipFilter: false, extraIps: [], blockedDates: [], tgMode: "errors", tgPositions: false, maxGroup: null, groups: [], ...(s ?? {}) };
 }
 
 export async function saveSettings(kv, patch) {
@@ -45,8 +45,9 @@ export function limitsOf(env, settings) {
   return {
     maxVolume: pick(settings.maxVolume, env.MAX_VOLUME, 10, LIMIT_RANGES.maxVolume),
     dedupeSeconds: pick(settings.dedupeSeconds, env.DEDUPE_SECONDS, 60, LIMIT_RANGES.dedupeSeconds),
-    // Gói Cloudflare miễn phí cho ~50 lời gọi ngoài mỗi lần chạy, mỗi tài khoản tốn khoảng 6-10: mặc định 5 tài khoản/nhóm.
-    maxGroup: pick(settings.maxGroup, env.MAX_GROUP, 5, LIMIT_RANGES.maxGroup),
+    // Gói Cloudflare miễn phí cho ~50 lời gọi ra ngoài mỗi lần chạy. Nhờ nhớ sẵn phiên, hợp đồng và gói vay, mỗi tài khoản thường
+    // chỉ tốn 1 lời gọi (đặt lệnh), tối đa khoảng 4 khi dữ liệu nhớ đã hết hạn, nên mặc định 8 tài khoản/nhóm.
+    maxGroup: pick(settings.maxGroup, env.MAX_GROUP, 8, LIMIT_RANGES.maxGroup),
   };
 }
 
@@ -115,6 +116,18 @@ export async function clearSessions(kv, accountIds = []) {
     await kv.delete(`session:${id}:demo`);
     await kv.delete(`session:${id}:real`);
   }
+  await clearEntradeCache(kv, accountIds);
+}
+
+/** Xóa dữ liệu Entrade đã nhớ (danh sách hợp đồng, gói vay) để lần sau lấy mới. */
+export async function clearEntradeCache(kv, accountIds = []) {
+  await kv.delete("derivatives");
+  await kv.delete("loans:demo");
+  await kv.delete("loans:real");
+  for (const id of accountIds) {
+    await kv.delete(`loans:${id}:demo`);
+    await kv.delete(`loans:${id}:real`);
+  }
 }
 
 /** Ghép cấu hình hiệu lực để tạo client Entrade. Chỉ giải mã tài khoản khi thật sự cần. */
@@ -128,10 +141,37 @@ export async function effectiveEnv(kv, env, settings) {
   };
 }
 
+// Nhật ký gần đây (tối đa MAX_EVENTS mục, xem nhanh) và nhật ký lưu trữ theo ngày (giữ ARCHIVE_DAYS ngày, xem khi cần).
+export const ARCHIVE_DAYS = 400;
+const ARCHIVE_PREFIX = "log:";
+
+/** Ngày (YYYY-MM-DD, giờ Việt Nam) của một thời điểm ISO. */
+export const vnDay = (iso) => new Date(Date.parse(iso) + 7 * 3600 * 1000).toISOString().slice(0, 10);
+
 export async function addEvent(kv, event) {
   const list = (await kv.get(EVENTS_KEY, "json")) ?? [];
   list.unshift(event);
   await kv.put(EVENTS_KEY, JSON.stringify(list.slice(0, MAX_EVENTS)));
+  try {
+    const key = ARCHIVE_PREFIX + vnDay(event.t);
+    const day = (await kv.get(key, "json")) ?? [];
+    day.unshift(event);
+    await kv.put(key, JSON.stringify(day), { expirationTtl: ARCHIVE_DAYS * 86400 });
+  } catch {
+    /* lưu trữ lỗi không được làm hỏng việc ghi nhật ký chính */
+  }
+}
+
+/** Nhật ký lưu trữ trong khoảng ngày [from, to] (YYYY-MM-DD, tối đa 92 ngày), mới nhất trước. */
+export async function getArchive(kv, from, to) {
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  if (!re.test(from) || !re.test(to) || from > to) return { error: "Khoảng ngày không hợp lệ" };
+  const days = [];
+  for (let d = Date.parse(`${to}T00:00:00Z`); d >= Date.parse(`${from}T00:00:00Z`); d -= 86400000) days.push(new Date(d).toISOString().slice(0, 10));
+  if (days.length > 92) return { error: "Chỉ xem tối đa 92 ngày mỗi lần" };
+  const out = [];
+  for (const day of days) out.push(...((await kv.get(ARCHIVE_PREFIX + day, "json")) ?? []));
+  return { events: out };
 }
 
 export const getEvents = async (kv) => (await kv.get(EVENTS_KEY, "json")) ?? [];

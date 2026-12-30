@@ -4,9 +4,11 @@
 
 import { createEntradeClient } from "./entrade.js";
 import { envFor, loadAccounts } from "./accounts.js";
+import { countingFetch, recordRun } from "./stats.js";
+import { loadTelegram, sendTelegram, shouldNotify } from "./notify.js";
 import { addEvent, effectiveEnv, getSettings, modeOf, withAdminSecret } from "./settings.js";
 
-// Gói miễn phí giới hạn ~50 lời gọi mỗi lần chạy; mỗi tài khoản tốn khoảng 4 (đăng nhập, lấy thông tin, đọc/ghi kho).
+// Gói miễn phí giới hạn ~50 lời gọi mỗi lần chạy; mỗi tài khoản tốn khoảng 3 (đăng nhập, lấy thông tin, gói vay), cộng 1 lần chung cho danh sách hợp đồng.
 export const PRELOGIN_MAX_ACCOUNTS = 10;
 export const CRON_KEY = "cron:last";
 
@@ -24,11 +26,14 @@ export async function runPreLogin(env, deps = {}) {
   const mode = modeOf(env, settings);
   let okCount = 0;
   const failed = [];
+  const [cfetch, counter] = countingFetch(deps.fetch);
   for (const account of accounts) {
     try {
-      const client = deps.clientFor?.(account) ?? createEntradeClient({ kv, env: envFor(base, account) });
+      const client = deps.clientFor?.(account) ?? createEntradeClient({ fetch: cfetch, kv, env: envFor(base, account) });
       await client.investorId(); // đăng nhập nếu token chưa có hoặc sắp hết hạn, rồi nhớ lại
       okCount++;
+      // Nạp sẵn danh sách hợp đồng và gói vay; lỗi ở bước này không làm hỏng việc đăng nhập.
+      await client.warm?.({ contracts: okCount === 1 }).catch(() => {});
     } catch (e) {
       failed.push(`${account.name}: ${e?.message ?? e}`);
     }
@@ -46,5 +51,21 @@ export async function runPreLogin(env, deps = {}) {
     account: null,
     error: failed.length ? failed.join("; ").slice(0, 300) : accounts.length ? null : "Chưa có tài khoản nào",
   });
+  // Báo Telegram: lỗi đăng nhập luôn báo (trừ khi khách tắt hẳn); chế độ "báo mọi việc" báo cả khi ổn.
+  try {
+    const bad = failed.length > 0 || accounts.length === 0;
+    if (shouldNotify(settings.tgMode, bad)) {
+      const tg = await loadTelegram(kv, adminEnv.ADMIN_KEY);
+      if (tg) {
+        const text = bad
+          ? `⚠️ Đăng nhập sẵn trước phiên: ${okCount}/${accounts.length} tài khoản.\n${failed.length ? failed.join("\n") : "Chưa có tài khoản nào."}\nHãy kiểm tra mật khẩu Entrade ở tab Tài khoản.`
+          : `✅ Bot sẵn sàng trước phiên: đã đăng nhập ${okCount}/${accounts.length} tài khoản (${mode === "real" ? "TIỀN THẬT" : "DEMO"}).`;
+        await sendTelegram(tg, text, cfetch);
+      }
+    }
+    await recordRun(kv, { kind: "cron", calls: counter.n, accounts: accounts.length });
+  } catch {
+    /* bỏ qua */
+  }
   return { ok: okCount, failed: failed.length };
 }

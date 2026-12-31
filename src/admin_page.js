@@ -1383,7 +1383,7 @@ function renderAccounts() {
       l.appendChild(tags);
     } else {
       nEn++;
-      row = li(a.name + (a.main ? ' (đầu tiên)' : ''), a.user + (a.loanId ? ' · gói vay ' + a.loanId : ''), '', '', '');
+      row = li(a.name, a.user + (a.loanId ? ' · gói vay ' + a.loanId : ''), '', '', '');
       var l2 = row.querySelector('.l'), t2 = el('div', 's', ''); t2.style.marginTop = '4px'; t2.appendChild(modeBadge(a)); l2.appendChild(t2);
     }
     row.className += ' acc';
@@ -1481,7 +1481,15 @@ function resetAcForm() {
 function saveAccount() {
   var b = $('btnAcSave'); busy(b, true); say('acMsg', 'Đang thử đăng nhập Entrade…');
   if (acEdit === 'main' || (!acEdit && !S.hasCreds)) {
-    api('creds', { user: $('acUser').value, password: $('acPass').value }).then(function (d) {
+    var nm0 = $('acName').value.trim();
+    if (!$('acUser').value.trim() && !$('acPass').value && acEdit === 'main') {
+      if (!nm0) { busy(b, false); say('acMsg', 'Nhập tên gọi cho tài khoản.', false); return; }
+      api('main-rename', { name: nm0 }).then(function (d) { busy(b, false); if (d.ok) { say('acMsg', 'Đã đổi tên tài khoản.', true); resetAcForm(); loadState(); } else say('acMsg', 'Không lưu được: ' + d.error, false); });
+      return;
+    }
+    if (!nm0 && !acEdit) { busy(b, false); say('acMsg', 'Đặt một tên gọi cho tài khoản (ví dụ: tên bạn, Vợ, Quỹ A).', false); return; }
+    if (!$('acUser').value.trim() || !$('acPass').value) { busy(b, false); say('acMsg', 'Nhập đủ số điện thoại và mật khẩu Entrade.', false); return; }
+    api('creds', { name: nm0, user: $('acUser').value, password: $('acPass').value }).then(function (d) {
       busy(b, false);
       if (d.ok) { say('acMsg', 'Đăng nhập Entrade thành công và đã lưu tài khoản ' + d.credsUser + '. Tài khoản mới luôn ở chế độ demo.', true); resetAcForm(); loadState(); } else say('acMsg', 'Không lưu được: ' + d.error, false);
     });

@@ -11,6 +11,16 @@ export const MAIN_ID = "main";
 export const MAIN_NAME = "Chính";
 export const MAX_ACCOUNTS = 20;
 export const MAX_NAME = 40;
+const MAIN_NAME_KEY = "cfg:mainname";
+
+/** Tên hiển thị của tài khoản đầu tiên (khách đặt được; chưa đặt thì giữ "Chính" như các bản cũ). */
+export async function loadMainName(kv) {
+  const n = String((await kv.get(MAIN_NAME_KEY)) ?? "").trim();
+  return n || MAIN_NAME;
+}
+export async function saveMainName(kv, name) {
+  await kv.put(MAIN_NAME_KEY, name);
+}
 
 async function loadExtra(kv, env) {
   const blob = await kv.get(ACCOUNTS_KEY);
@@ -27,7 +37,7 @@ export async function saveExtra(kv, adminKey, list) {
 export async function loadAccounts(kv, env) {
   const accounts = [];
   const main = await loadCreds(kv, env);
-  if (main) accounts.push({ id: MAIN_ID, name: MAIN_NAME, user: main.user, password: main.password, loanId: "", main: true });
+  if (main) accounts.push({ id: MAIN_ID, name: await loadMainName(kv), user: main.user, password: main.password, loanId: "", main: true });
   for (const a of await loadExtra(kv, env)) accounts.push({ ...a, loanId: a.loanId ?? "", main: false });
   return accounts;
 }
@@ -50,7 +60,8 @@ export function publicAccounts(accounts, mask, globalMode = "demo") {
 
 const same = (a, b) => String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
 
-export const findAccount = (accounts, ref) => accounts.find((a) => same(a.id, ref) || same(a.name, ref)) ?? null;
+// Tên cũ "Chính" vẫn dùng được cho tài khoản đầu tiên, để cảnh báo TradingView đã tạo từ trước không hỏng khi đổi tên.
+export const findAccount = (accounts, ref) => accounts.find((a) => same(a.id, ref) || same(a.name, ref)) ?? accounts.find((a) => a.main && same(MAIN_NAME, ref)) ?? null;
 export const findGroup = (groups, ref) => (groups ?? []).find((g) => same(g.id, ref) || same(g.name, ref)) ?? null;
 
 /**

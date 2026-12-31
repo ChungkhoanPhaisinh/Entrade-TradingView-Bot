@@ -328,3 +328,18 @@ test("biểu đồ nhật ký: lấy nến công khai, từ chối tham số x�
   const down = await admin(env, "chart", { day: "2026-12-30", symbol: "VN30F1M" }, ck, { fetch: async () => ({ ok: false, status: 500 }) });
   assert.equal(down.res.status, 502);
 });
+
+test("đổi tên tài khoản đầu tiên: tên cũ \"Chính\" vẫn dùng được, không trùng tên khác", async () => {
+  const { findAccount, loadAccounts } = await import("../src/accounts.js");
+  const { env, ck } = await loggedIn();
+  env.ENTRADE_USER = "0900000000"; env.ENTRADE_PASSWORD = "x";
+  env.ADMIN_KEY = env.ADMIN_KEY ?? "khoa-thu";
+  const r = await admin(env, "main-rename", { name: "Anh Sơn" }, ck);
+  assert.equal(r.data.ok, true, JSON.stringify(r.data));
+  const all = await loadAccounts(env.STATE, env);
+  assert.equal(all[0].name, "Anh Sơn");
+  assert.equal(findAccount(all, "Chính")?.id, "main");
+  assert.equal(findAccount(all, "anh sơn")?.id, "main");
+  const empty = await admin(env, "main-rename", { name: " " }, ck);
+  assert.equal(empty.res.status, 400);
+});

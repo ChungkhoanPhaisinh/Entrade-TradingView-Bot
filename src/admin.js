@@ -12,7 +12,7 @@ import { TRADINGVIEW_IPS, isIp } from "./ipcheck.js";
 import { TG_SECRET_KEY } from "./telegram_in.js";
 import { deleteTelegramWebhook, setTelegramWebhook, clearTelegram, loadTelegram, maskChat, saveTelegram, sendTelegram, validChat, validToken } from "./notify.js";
 import { getRunStats } from "./stats.js";
-import { accountMode, brokerOn, brokersOf, envFor, modeEnv, findAccount, loadAccounts, MAIN_NAME, MAX_ACCOUNTS, MAX_NAME, normalizeGroups, publicAccounts, saveExtra } from "./accounts.js";
+import { accountMode, brokerOn, brokersOf, envFor, modeEnv, findAccount, loadAccounts, loadMainName, saveMainName, MAIN_NAME, MAX_ACCOUNTS, MAX_NAME, normalizeGroups, publicAccounts, saveExtra } from "./accounts.js";
 import { PAGE_HTML } from "./admin_page.js";
 import { compareVersions, latestVersion, UPSTREAM_REPO, VERSION } from "./version.js";
 import { collectFields, parseRequest } from "./params.js";
@@ -431,8 +431,24 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     } catch (e) {
       return json({ ok: false, error: errMsg(e) }, 400);
     }
+    const nm = String(body.name ?? "").trim();
+    if (nm) {
+      const bad = await mainNameError(nm);
+      if (bad) return json({ ok: false, error: bad }, 400);
+    }
     await saveCreds(kv, env.ADMIN_KEY, user, password);
-    return json({ ok: true, credsUser: mask(user) });
+    if (nm) await saveMainName(kv, nm);
+    return json({ ok: true, credsUser: mask(user), accounts: publicAccounts(await loadAccounts(kv, env), mask, modeOf(env, settings)) });
+  }
+
+  // Đổi tên tài khoản đầu tiên (không cần nhập lại mật khẩu Entrade).
+  if (route === "main-rename") {
+    const nm = String(body.name ?? "").trim();
+    if (!(await loadCreds(kv, env))) return json({ ok: false, error: "Chưa có tài khoản Entrade" }, 400);
+    const bad = await mainNameError(nm);
+    if (bad) return json({ ok: false, error: bad }, 400);
+    await saveMainName(kv, nm);
+    return json({ ok: true, accounts: publicAccounts(await loadAccounts(kv, env), mask, modeOf(env, settings)) });
   }
 
   if (route === "test-login") {
@@ -543,6 +559,13 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
 
   // ── Nhiều tài khoản Entrade ──
   // Thêm/sửa tài khoản phụ (tài khoản chính vẫn nhập ở mục "Tài khoản Entrade"). Thử đăng nhập trước khi lưu.
+  async function mainNameError(nm) {
+    if (!nm || nm.length > MAX_NAME) return `Tên tài khoản phải từ 1 đến ${MAX_NAME} ký tự`;
+    const others = (await loadAccounts(kv, env)).filter((a) => !a.main);
+    if (others.some((a) => a.name.toLowerCase() === nm.toLowerCase() || a.id.toLowerCase() === nm.toLowerCase()) || nm.toLowerCase() === "main") return `Tên "${nm}" đã có (hoặc trùng tên giữ chỗ)`;
+    return null;
+  }
+
   if (route === "account-save") {
     const pwErr = await realNeedsPassword();
     if (pwErr) return json({ ok: false, error: pwErr }, 401);

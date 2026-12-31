@@ -278,6 +278,26 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     return json({ ok: true, ...limitsOf(env, saved) });
   }
 
+  // Nến giá để vẽ biểu đồ trong Nhật ký bot. Dữ liệu công khai của DNSE, không cần khóa.
+  if (route === "chart") {
+    const day = String(body.day ?? "");
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+    const symbol = String(body.symbol ?? "");
+    const res = String(body.resolution ?? "5");
+    if (!m || !/^[A-Za-z0-9]{3,16}$/.test(symbol) || !["1", "5", "15"].includes(res)) return json({ ok: false, error: "Tham số biểu đồ không hợp lệ" }, 400);
+    const from = Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 1000) - 7 * 3600; // 0h giờ Việt Nam
+    const url = "https://api.dnse.com.vn/chart-api/v2/ohlcs/derivative?symbol=" + symbol + "&resolution=" + res + "&from=" + from + "&to=" + (from + 86400);
+    try {
+      const r = await (deps.fetch ?? fetch)(url);
+      if (!r.ok) return json({ ok: false, error: "Chưa tải được giá (HTTP " + r.status + ")" }, 502);
+      const d = await r.json();
+      if (!Array.isArray(d.t)) return json({ ok: false, error: "Dữ liệu giá không đúng dạng" }, 502);
+      return json({ ok: true, t: d.t, o: d.o, h: d.h, l: d.l, c: d.c });
+    } catch (e) {
+      return json({ ok: false, error: "Chưa tải được giá, thử lại sau" }, 502);
+    }
+  }
+
   // Xóa nhật ký bot (tất cả, hoặc chỉ mục cũ hơn N ngày). Không động tới lệnh đã đặt trên Entrade.
   if (route === "events-clear") {
     const days = body.olderThanDays === undefined || body.olderThanDays === null ? 0 : Number(body.olderThanDays);

@@ -312,3 +312,19 @@ test("bật/tắt sàn: tắt DNSE thì tín hiệu cho tài khoản DNSE bị t
   assert.equal(st.accounts.filter((a) => a.broker === "dnse").length, 1); // vẫn còn
   assert.equal(st.brokers.dnse, false);
 });
+
+test("biểu đồ nhật ký: lấy nến công khai, từ chối tham số xấu", async () => {
+  const { env, ck } = await loggedIn();
+  let url = "";
+  const deps = { fetch: async (u) => { url = String(u); return { ok: true, status: 200, json: async () => ({ t: [1, 2], o: [1, 1], h: [2, 2], l: [0, 0], c: [1, 2] }) }; } };
+  const ok = await admin(env, "chart", { day: "2026-12-30", symbol: "VN30F1M", resolution: "5" }, ck, deps);
+  assert.equal(ok.data.ok, true);
+  assert.deepEqual(ok.data.c, [1, 2]);
+  assert.match(url, /^https:\/\/api\.dnse\.com\.vn\/chart-api\/v2\/ohlcs\/derivative\?symbol=VN30F1M&resolution=5&from=\d+&to=\d+$/);
+  for (const bad of [{ day: "x", symbol: "VN30F1M" }, { day: "2026-12-30", symbol: "a&b=1" }, { day: "2026-12-30", symbol: "VN30F1M", resolution: "9" }]) {
+    const r = await admin(env, "chart", bad, ck, deps);
+    assert.equal(r.res.status, 400);
+  }
+  const down = await admin(env, "chart", { day: "2026-12-30", symbol: "VN30F1M" }, ck, { fetch: async () => ({ ok: false, status: 500 }) });
+  assert.equal(down.res.status, 502);
+});

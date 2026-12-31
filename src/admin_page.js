@@ -17,6 +17,7 @@ export const PAGE_HTML = String.raw`<!doctype html>
   .bar .in { max-width:1040px; margin:0 auto; padding:10px 16px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:space-between; }
   .brand { display:flex; align-items:center; gap:8px; font-weight:700; font-size:16px; }
   .logo { height:24px; width:auto; vertical-align:middle; margin-right:8px; } h1 .logo { height:34px; margin:0 0 6px; }
+  .chbox { margin-top:8px; border:1px solid var(--line); border-radius:12px; padding:6px; background:#fff; } .chbox svg { width:100%; height:auto; display:block; } .chbox text { font-family:inherit; }
   .dot { width:12px; height:12px; border-radius:50%; background:var(--pri); display:inline-block; }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
   .tabs { display:flex; gap:4px; margin:12px 0; border-bottom:1px solid var(--line); }
@@ -411,7 +412,8 @@ export const PAGE_HTML = String.raw`<!doctype html>
       <div class="card">
         <h2>Bot Avatar <span id="avMode" class="badge" style="margin-left:4px"></span><button class="sm" style="margin-left:auto" id="btnAv" onclick="loadAvatar()">Làm mới</button></h2>
         <div class="tools">
-          <div id="avAccBox" class="hide"><label for="avSel" style="margin:0 6px 0 0;display:inline">Tài khoản</label><select id="avSel" onchange="loadAvatar()"></select></div>
+          <div id="avAccBox" class="hide"><label for="avSel" style="margin:0 6px 0 0;display:inline">Tài khoản Entrade</label><select id="avSel" onchange="loadAvatar()"></select></div>
+          <div class="mute" style="flex:1 1 100%">Bot Avatar thuộc về <b>từng tài khoản Entrade</b>: bảng dưới chỉ là bot của tài khoản đang chọn ở ô bên trên, mọi nút (chạy, dừng, nạp, rút tiền) chỉ tác động lên đúng tài khoản đó.</div>
           <div class="mute" style="flex:1 1 260px">Mỗi bot Avatar của Entrade có một tiểu khoản riêng và cần được nạp tiền. Chỉ thao tác với bot cùng môi trường với chế độ hiện tại.</div>
         </div>
         <div id="avHours" class="hours"></div>
@@ -439,6 +441,10 @@ export const PAGE_HTML = String.raw`<!doctype html>
       <div class="card">
         <h2>Nhật ký bot <span class="mute" style="font-weight:400">(tín hiệu bot đã nhận)</span> <button class="sm" style="margin-left:auto" onclick="loadState()">Làm mới</button></h2>
         <div id="logSum" class="stats"></div>
+        <div class="block-h" style="margin:14px 0 6px;font-weight:700;border-left:4px solid var(--pri);padding-left:8px">Diễn biến giá &amp; điểm vào/ra lệnh</div>
+        <div class="tools"><select id="chDay" onchange="drawChart()"></select><select id="chSym" onchange="drawChart()"></select><select id="chRes" onchange="drawChart()"><option value="1">Nến 1 phút</option><option value="5" selected>Nến 5 phút</option><option value="15">Nến 15 phút</option></select></div>
+        <div id="chBox" class="chbox"><div id="chMsg" class="mute"></div></div>
+        <div class="mute" style="font-size:12px;margin-top:4px">Nền xanh = đang giữ LONG, nền đỏ = đang giữ SHORT. Tam giác là điểm bot nhận lệnh vào, vòng tròn là điểm đóng. Điểm vào lấy theo giá lệnh nếu có, không thì theo giá nến lúc đó (gần đúng, không phải giá khớp thật).</div>
         <div class="tools" style="margin-top:10px"><div class="seg" id="logRange" style="margin:0"></div><div id="logAccBox" class="hide"><select id="logAcc" onchange="renderEvents()"></select></div></div>
         <div id="logInfo" class="mute" style="margin-top:6px"></div>
         <div id="events"></div>
@@ -936,6 +942,7 @@ function renderEvents() {
   var full = S.events.length >= S.eventsMax * 0.9;
   $('logFull').className = 'warnbox' + (full ? '' : ' hide');
   $('logFull').textContent = full ? 'Nhật ký gần đầy (' + S.events.length + '/' + S.eventsMax + '): các mục cũ nhất sẽ tự bị xóa khi có tín hiệu mới. Có thể dọn sớm ở mục "Dọn nhật ký".' : '';
+  drawChart();
   var box = $('events'); box.textContent = ''; box.className = '';
   if (!rows.length) { box.className = 'empty'; box.textContent = S.events.length ? 'Không có mục nào trong khoảng này.' : 'Chưa có tín hiệu nào. Khi TradingView gửi cảnh báo, lệnh sẽ hiện ở đây.'; return; }
   var last = '';
@@ -943,6 +950,109 @@ function renderEvents() {
     var dl = dayLabel(e.t); if (dl !== last) { box.appendChild(el('div', 'day', dl)); last = dl; }
     box.appendChild(evCard(e));
   });
+}
+
+// ── Biểu đồ nến + điểm vào/ra lệnh (Nhật ký bot) ──
+var CH = { key: '', data: null };
+function sv(tag, at, txt) { var n = document.createElementNS('http://www.w3.org/2000/svg', tag); Object.keys(at || {}).forEach(function (k) { n.setAttribute(k, at[k]); }); if (txt !== undefined) n.textContent = txt; return n; }
+function vnDay(ms) { var d = new Date(ms + 7 * 3600000); return d.toISOString().slice(0, 10); }
+function chartEvents() {
+  var ls = $('logAcc'), acc = ls.value || (S.accounts.length > 1 ? S.accounts[0].name : '');
+  return S.events.filter(function (e) { return e.ok && e.symbol && (!acc || e.account === acc); }).slice().sort(function (a, b) { return Date.parse(a.t) - Date.parse(b.t); });
+}
+function drawChart() {
+  var evs = chartEvents(), box = $('chBox');
+  var days = [], syms = [];
+  evs.forEach(function (e) { var d = vnDay(Date.parse(e.t)); if (days.indexOf(d) < 0) days.push(d); });
+  days.sort().reverse();
+  var dsel = $('chDay'), dcur = dsel.value; dsel.textContent = '';
+  days.forEach(function (d) { dsel.appendChild(opt(d, d.split('-').reverse().join('/'))); });
+  if (days.indexOf(dcur) >= 0) dsel.value = dcur;
+  var day = dsel.value;
+  evs.forEach(function (e) { if (vnDay(Date.parse(e.t)) === day && syms.indexOf(e.symbol) < 0) syms.push(e.symbol); });
+  var ssel = $('chSym'), scur = ssel.value; ssel.textContent = '';
+  syms.forEach(function (x) { ssel.appendChild(opt(x, x)); });
+  if (syms.indexOf(scur) >= 0) ssel.value = scur;
+  var sym = ssel.value, res = $('chRes').value;
+  $('chDay').className = $('chSym').className = days.length ? '' : 'hide'; $('chRes').className = days.length ? '' : 'hide';
+  if (!days.length) { box.textContent = ''; var m0 = el('div', 'mute', 'Chưa có lệnh nào để minh họa. Khi bot đặt lệnh, biểu đồ sẽ hiện ở đây.'); m0.style.padding = '10px'; box.appendChild(m0); return; }
+  var key = day + '|' + sym + '|' + res;
+  if (CH.key === key && CH.data) { paintChart(CH.data, evs, day, sym, res); return; }
+  box.textContent = ''; var m = el('div', 'mute', 'Đang tải giá…'); m.style.padding = '10px'; box.appendChild(m);
+  CH.key = key; CH.data = null;
+  api('chart', { day: day, symbol: sym, resolution: res }).then(function (d) {
+    if (CH.key !== key) return;
+    if (!d.ok) { box.textContent = ''; var m2 = el('div', 'mute', d.error); m2.style.padding = '10px'; box.appendChild(m2); CH.key = ''; return; }
+    CH.data = d; paintChart(d, chartEvents(), day, sym, res);
+  });
+}
+function paintChart(d, evs, day, sym, res) {
+  var box = $('chBox'); box.textContent = '';
+  var n = d.t.length;
+  if (!n) { var m = el('div', 'mute', 'Chưa có dữ liệu giá cho ngày này.'); m.style.padding = '10px'; box.appendChild(m); return; }
+  var W = 900, H = 340, L = 8, R = 56, T = 22, B = 24, pw = W - L - R, ph = H - T - B;
+  var lo = Infinity, hi = -Infinity, i;
+  for (i = 0; i < n; i++) { if (d.l[i] < lo) lo = d.l[i]; if (d.h[i] > hi) hi = d.h[i]; }
+  var step = d.t.length > 1 ? (d.t[1] - d.t[0]) : 300, t0 = d.t[0], t1 = d.t[n - 1] + step;
+  // Trục ngang theo thứ tự nến (bỏ khoảng nghỉ trưa/đóng cửa): thời điểm rơi vào khoảng nghỉ được dồn về nến kế tiếp.
+  var posOf = function (t) {
+    if (t <= d.t[0]) return 0; if (t >= d.t[n - 1] + step) return n;
+    var lo2 = 0, hi2 = n - 1; while (lo2 < hi2) { var mid = (lo2 + hi2 + 1) >> 1; if (d.t[mid] <= t) lo2 = mid; else hi2 = mid - 1; }
+    return t < d.t[lo2] + step ? lo2 + (t - d.t[lo2]) / step : lo2 + 1;
+  };
+  var xs = function (t) { return L + posOf(t) / n * pw; };
+  // Trạng thái vị thế theo thứ tự thời gian
+  var dayEv = evs.filter(function (e) { return vnDay(Date.parse(e.t)) === day && e.symbol === sym; });
+  var closeAt = function (t) { var j = 0; for (var k = 0; k < n; k++) if (d.t[k] <= t) j = k; return j; };
+  var segs = [], cur = null, marks = [];
+  var priceAt = function (e, t) { return e.price ? Number(e.price) : d.c[closeAt(t)]; };
+  dayEv.forEach(function (e) {
+    var t = Math.floor(Date.parse(e.t) / 1000), px = priceAt(e, t);
+    var isClose = e.action === 'close', dir = e.side === 'NB' ? 1 : e.side === 'NS' ? -1 : 0;
+    if (cur && (isClose || (dir && dir !== cur.dir) || e.closeOpposite && dir && dir !== cur.dir)) { cur.t1 = t; cur.p1 = px; segs.push(cur); marks.push({ t: t, p: px, kind: 'out', seg: cur }); cur = null; }
+    if (!isClose && dir && !cur) { cur = { dir: dir, t0: t, p0: px, t1: null, p1: null }; marks.push({ t: t, p: px, kind: 'in', dir: dir, seg: cur }); }
+  });
+  if (cur) segs.push(cur);
+  [lo, hi].forEach(function () {}); segs.forEach(function (sg) { [sg.p0, sg.p1].forEach(function (p) { if (p) { if (p < lo) lo = p; if (p > hi) hi = p; } }); });
+  var pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+  var ys = function (p) { return T + (hi - p) / (hi - lo) * ph; };
+  var svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Biểu đồ nến ' + sym });
+  // lưới giá
+  for (i = 0; i <= 4; i++) { var pv = lo + (hi - lo) * i / 4, y = ys(pv); svg.appendChild(sv('line', { x1: L, x2: L + pw, y1: y, y2: y, stroke: '#e6e0d8', 'stroke-width': 1 })); svg.appendChild(sv('text', { x: W - R + 6, y: y + 4, 'font-size': 11, fill: '#6b6b6b' }, num(pv))); }
+  // vùng LONG/SHORT
+  segs.forEach(function (sg) {
+    var xa = xs(sg.t0), xb = sg.t1 ? xs(sg.t1) : L + pw, long = sg.dir === 1, col = long ? '#0b7d44' : '#d23922';
+    svg.appendChild(sv('rect', { x: xa, y: T, width: Math.max(xb - xa, 2), height: ph, fill: col, opacity: 0.1 }));
+    svg.appendChild(sv('text', { x: (xa + xb) / 2, y: T - 7, 'font-size': 11, 'font-weight': 700, 'text-anchor': 'middle', fill: col }, long ? 'LONG' : 'SHORT'));
+    svg.appendChild(sv('line', { x1: xa, x2: xb, y1: ys(sg.p0), y2: ys(sg.p0), stroke: col, 'stroke-width': 1.2, 'stroke-dasharray': '4 3' }));
+    if (sg.t1) {
+      var pts = (sg.p1 - sg.p0) * sg.dir, ym = (ys(sg.p0) + ys(sg.p1)) / 2, pc = pts >= 0 ? '#0b7d44' : '#d23922';
+      svg.appendChild(sv('line', { x1: xb - 6, x2: xb - 6, y1: ys(sg.p0), y2: ys(sg.p1), stroke: pc, 'stroke-width': 1.6 }));
+      svg.appendChild(sv('text', { x: xb - 10, y: ym + 4, 'font-size': 11, 'font-weight': 700, 'text-anchor': 'end', fill: pc }, (pts >= 0 ? '+' : '') + num(pts)));
+    }
+  });
+  // nến
+  var cw = Math.max(1.5, Math.min(12, pw / n * 0.62));
+  for (i = 0; i < n; i++) {
+    var up = d.c[i] >= d.o[i], c = up ? '#0b7d44' : '#d23922', x = L + (i + 0.5) / n * pw;
+    var cd = sv('g'); cd.appendChild(sv('title', {}, new Date(d.t[i] * 1000).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) + '  M ' + num(d.o[i]) + '  C ' + num(d.h[i]) + '  T ' + num(d.l[i]) + '  Đ ' + num(d.c[i])));
+    cd.appendChild(sv('line', { x1: x, x2: x, y1: ys(d.h[i]), y2: ys(d.l[i]), stroke: c, 'stroke-width': 1 }));
+    cd.appendChild(sv('rect', { x: x - cw / 2, y: Math.min(ys(d.o[i]), ys(d.c[i])), width: cw, height: Math.max(1, Math.abs(ys(d.o[i]) - ys(d.c[i]))), fill: c }));
+    svg.appendChild(cd);
+  }
+  // điểm vào / ra
+  marks.forEach(function (m) {
+    var x = xs(m.t), y = ys(m.p);
+    if (m.kind === 'in') {
+      var col = m.dir === 1 ? '#0b7d44' : '#d23922', up = m.dir === 1;
+      svg.appendChild(sv('path', { d: up ? 'M' + (x - 6) + ' ' + (y + 12) + 'L' + (x + 6) + ' ' + (y + 12) + 'L' + x + ' ' + (y + 1) + 'Z' : 'M' + (x - 6) + ' ' + (y - 12) + 'L' + (x + 6) + ' ' + (y - 12) + 'L' + x + ' ' + (y - 1) + 'Z', fill: col }));
+      svg.appendChild(sv('text', { x: x, y: up ? y + 25 : y - 16, 'font-size': 11, 'font-weight': 700, 'text-anchor': 'middle', fill: col }, num(m.p)));
+    } else svg.appendChild(sv('circle', { cx: x, cy: y, r: 4, fill: '#fff', stroke: '#444', 'stroke-width': 1.5 }));
+  });
+  // trục giờ
+  var tick = Math.max(1, Math.round(n / 6));
+  for (i = 0; i < n; i += tick) svg.appendChild(sv('text', { x: L + (i + 0.5) / n * pw, y: H - 6, 'font-size': 11, 'text-anchor': 'middle', fill: '#6b6b6b' }, new Date(d.t[i] * 1000).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })));
+  box.appendChild(svg);
 }
 function clearLog(days) {
   var msg = days ? 'Xóa các mục nhật ký cũ hơn ' + days + ' ngày?' : 'Xóa TOÀN BỘ nhật ký bot? (Không ảnh hưởng lệnh đã đặt trên Entrade.)';
@@ -1032,11 +1142,12 @@ function renderSelectors() {
   var av = $('avSel'), ac = av.value; av.textContent = '';
   en.forEach(function (a) { av.appendChild(opt(a.main ? '' : a.id, lbl(a))); });
   av.value = ac; if (av.value !== ac) av.value = '';
-  $('avAccBox').className = en.length > 1 ? '' : 'hide';
+  $('avAccBox').className = en.length ? '' : 'hide';
   var to = $('toSel'), tc = to.value; to.textContent = '';
   en.filter(function (a) { return a.mode !== 'real'; }).forEach(function (a) { to.appendChild(opt(a.main ? '' : a.id, lbl(a))); });
   to.value = tc; if (to.value !== tc) to.value = '';
-  $('tabAv').className = S.brokers.entrade ? 'tab' : 'hide';
+  $('tabAv').className = en.length ? 'tab' : 'hide';
+  if (!en.length && $('pane-av') && $('pane-av').className === '') tab('ac');
   $('tabPf').className = en.length ? 'tab' : 'hide';
 }
 
@@ -1162,7 +1273,7 @@ function reuse(b) {
   $('avStrat').scrollIntoView();
 }
 function stopBot(b) {
-  if (!confirm('Dừng bot "' + (b.strategyName || b.id) + '"? Bot sẽ đóng toàn bộ vị thế đang mở (theo giá thị trường) rồi dừng; tiền còn lại về tiểu khoản chính.')) return;
+  if (!confirm('Tài khoản ' + ((accById($('avSel').value) || {}).name || '') + ': dừng bot "' + (b.strategyName || b.id) + '"? Bot sẽ đóng toàn bộ vị thế đang mở (theo giá thị trường) rồi dừng; tiền còn lại về tiểu khoản chính.')) return;
   say('avMsg', 'Đang đóng vị thế và dừng bot…');
   api('bot-stop', avBody({ id: b.id })).then(function (d) {
     if (d.ok) { say('avMsg', (d.closedDeals ? 'Đã đóng ' + d.closedDeals + ' vị thế. ' : '') + d.message, !d.pending); $('avPw').value = ''; setTimeout(loadAvatar, 1500); } else say('avMsg', d.error, false);
@@ -1178,7 +1289,7 @@ function moveMoney(b, dir, amount, pan) {
 function startBot() {
   var v = $('avStrat').value.split('|');
   if (!v[0]) { say('avStartMsg', 'Hãy chọn một chiến thuật.', false); return; }
-  if (!confirm('Chạy bot với chiến thuật đã chọn' + ((accById($('avSel').value) || {}).mode === 'real' ? ' bằng TIỀN THẬT' : ' ở chế độ demo') + '?')) return;
+  if (!confirm('Tài khoản ' + ((accById($('avSel').value) || {}).name || '') + ': chạy bot với chiến thuật đã chọn' + ((accById($('avSel').value) || {}).mode === 'real' ? ' bằng TIỀN THẬT' : ' ở chế độ demo') + '?')) return;
   var b = $('btnAvStart'); busy(b, true); say('avStartMsg', 'Đang chạy bot…');
   var body = avBody({ strategyId: v[0], strategyVersion: Number(v[1]), lossLimit: $('avLoss').value, amount: $('avAmt').value });
   if ((accById($('avSel').value) || {}).mode === 'real') body.confirm = $('avCf').value;

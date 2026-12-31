@@ -170,6 +170,16 @@ export const PAGE_HTML = String.raw`<!doctype html>
   .env-note { font-size:12px; color:var(--warn); }
   .empty { text-align:center; padding:26px 10px; color:var(--mute); border:1px dashed var(--line); border-radius:12px; margin-top:8px; }
   .empty b { display:block; color:var(--ink); font-size:15px; margin-bottom:4px; }
+  .newbot { border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:#fffdfa; } .newbot[open] { background:#fff; }
+  .blist { margin-top:6px; border:1px solid var(--line); border-radius:12px; overflow:hidden; background:#fff; }
+  .brow { display:grid; grid-template-columns:minmax(0,2.2fr) 84px minmax(0,1.1fr) 110px 70px 92px; gap:10px; align-items:center; padding:8px 12px; border-top:1px solid var(--line); font-size:13px; cursor:pointer; }
+  .brow:first-child { border-top:0; } .brow:hover { background:#faf7f2; } .brow.head { cursor:default; background:#faf7f2; font-size:11px; font-weight:700; color:var(--mute); text-transform:uppercase; }
+  .brow.off .bn { color:var(--mute); } .brow .bn { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .brow .bn small { color:var(--mute); font-weight:400; }
+  .brow .pl { text-align:right; font-weight:700; } .brow .pl.pos { color:var(--ok); } .brow .pl.neg { color:var(--bad); }
+  .brow .bar { height:6px; background:#eee; border-radius:3px; overflow:hidden; } .brow .bar i { display:block; height:100%; background:var(--ok); } .brow .bar i.w { background:var(--warn); } .brow .bar i.d { background:var(--bad); }
+  .bdetail { padding:0 12px 12px; border-top:1px solid var(--line); background:#fffdfa; } .bdetail .bot { border:0; padding:8px 0 0; }
+  .pager { display:flex; gap:6px; align-items:center; justify-content:flex-end; margin-top:8px; font-size:12px; color:var(--mute); }
+  @media (max-width:640px) { .brow { grid-template-columns:minmax(0,1fr) auto; } .brow .hide-m { display:none; } .brow.head { display:none; } }
   .sec-h { margin:16px 0 0; font-size:12px; font-weight:700; color:var(--mute); text-transform:uppercase; letter-spacing:.4px; }
   .strat { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px; }
   .strat > div { border-radius:10px; padding:8px 12px; font-size:13px; } .strat .in { background:#e6f4ea; } .strat .out { background:#fdecea; }
@@ -420,10 +430,7 @@ export const PAGE_HTML = String.raw`<!doctype html>
         <div id="avPwBox" class="hide"><label for="avPw">Đang ở tiền thật: nhập lại mật khẩu quản trị để chạy, dừng hoặc chuyển tiền</label><input id="avPw" type="password" autocomplete="off"></div>
         <div id="avMsg" class="msg"></div>
         <div id="avSum" class="stats"></div>
-        <div id="avList"></div>
-      </div>
-      <div class="card">
-        <h2>Chạy bot mới / triển khai lại</h2>
+        <details id="avNew" class="newbot" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">Chạy bot mới / triển khai lại <span class="mute" style="font-weight:400">(bấm để mở)</span></summary>
         <div class="mute">Chọn một chiến thuật bạn đã tạo trên Entrade. Tiểu khoản của bot mới chưa có tiền: nhập số tiền để bot chuyển từ tiểu khoản chính sang. Hạn mức lỗ là ngưỡng bot tự dừng, mức lỗ thực tế có thể lớn hơn khi giá chạy nhanh.</div>
         <label for="avStrat">Chiến thuật</label><select id="avStrat" onchange="renderStrat()" style="width:100%"></select>
         <div id="avStratInfo"></div>
@@ -434,6 +441,9 @@ export const PAGE_HTML = String.raw`<!doctype html>
         <div id="avCfBox" class="hide"><label for="avCf">Tiền thật: gõ chữ <b>TIEN THAT</b> để xác nhận</label><input id="avCf" type="text" autocomplete="off"></div>
         <div class="row" style="margin-top:10px"><button class="pri" id="btnAvStart" onclick="startBot()">Chạy bot</button></div>
         <div id="avStartMsg" class="msg"></div>
+        </details>
+        <div id="avTools" class="tools hide" style="margin-top:10px"></div>
+        <div id="avList"></div>
       </div>
     </div>
 
@@ -1196,6 +1206,23 @@ function renderHours() {
   b.className = 'hours' + (on ? '' : ' off');
   b.textContent = on ? 'Đang trong giờ 8h–16h: dừng bot và rút tiền được.' : 'Đang ngoài giờ 8h–16h (giờ Việt Nam, ngày giao dịch): Entrade có thể từ chối dừng bot và rút tiền. Xem bot và nạp tiền vẫn dùng được.';
 }
+var AVV = { view: null, sort: 'pl_asc', q: '', pr: 0, ps: 0 }, AV_PAGE = 20;
+var AV_SORTS = { pl_asc: ['Lỗ nhiều nhất trước', function (a, b) { return num0(a.profit) - num0(b.profit); }], pl_desc: ['Lãi nhiều nhất trước', function (a, b) { return num0(b.profit) - num0(a.profit); }],
+  start: ['Mới chạy trước', function (a, b) { return String(b.startDate || '').localeCompare(String(a.startDate || '')); }], name: ['Tên A → Z', function (a, b) { return String(a.strategyName || '').localeCompare(String(b.strategyName || ''), 'vi'); }],
+  used: ['Dùng nhiều hạn mức nhất', function (a, b) { return usedPct(b) - usedPct(a); }] };
+function num0(v) { var n = Number(v); return v === null || v === undefined || isNaN(n) ? 0 : n; }
+function usedPct(b) { var L = Number(b.lossLimit), p = Number(b.profit); return L > 0 && b.profit !== null && !isNaN(p) && p < 0 ? Math.min(100, Math.round(-p / L * 100)) : 0; }
+function avTools(total) {
+  var t = $('avTools'); t.textContent = ''; t.className = total > 6 ? 'tools' : 'hide';
+  if (total <= 6) return;
+  var q = el('input'); q.type = 'search'; q.placeholder = 'Tìm theo tên chiến thuật hoặc mã…'; q.value = AVV.q; q.style.maxWidth = '240px';
+  q.oninput = function () { AVV.q = q.value; AVV.pr = AVV.ps = 0; var pos = q.selectionStart; renderBots(); var n = $('avTools').querySelector('input'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } };
+  t.appendChild(q);
+  var so = el('select'); Object.keys(AV_SORTS).forEach(function (k) { so.appendChild(opt(k, AV_SORTS[k][0])); }); so.value = AVV.sort; so.onchange = function () { AVV.sort = so.value; AVV.pr = AVV.ps = 0; renderBots(); }; t.appendChild(so);
+  var seg = el('div', 'seg'); seg.style.margin = '0';
+  [['list', 'Danh sách'], ['card', 'Thẻ']].forEach(function (v) { var bt = el('button', (AVV.view || 'list') === v[0] ? 'on' : '', v[1]); bt.onclick = function () { AVV.view = v[0]; renderBots(); }; seg.appendChild(bt); });
+  t.appendChild(seg);
+}
 function renderBots() {
   renderHours();
   var want = AV.mode === 'real' ? 'production' : 'papertrade';
@@ -1209,18 +1236,62 @@ function renderBots() {
   });
   var box = $('avList'); box.textContent = '';
   if (!AV.bots.length) {
-    var em = el('div', 'empty'); em.appendChild(el('b', '', 'Chưa có bot Avatar nào')); em.appendChild(document.createTextNode('Chọn một chiến thuật ở khung "Chạy bot mới" bên dưới để chạy bot đầu tiên.')); box.appendChild(em); return;
+    $('avTools').className = 'hide'; $('avNew').open = true;
+    var em = el('div', 'empty'); em.appendChild(el('b', '', 'Chưa có bot Avatar nào')); em.appendChild(document.createTextNode('Mở khung "Chạy bot mới" ở trên và chọn một chiến thuật để chạy bot đầu tiên.')); box.appendChild(em); return;
   }
+  avTools(mine.length);
+  var view = AVV.view || (mine.length > 12 ? 'list' : 'card'), many = mine.length > 6;
   var other = AV.bots.filter(function (b) { return b.env && b.env !== want; });
-  var stopped = mine.filter(function (b) { return running.indexOf(b) < 0; });
-  function section(title, list, off) {
-    if (!list.length) return;
-    box.appendChild(el('div', 'sec-h', title + ' (' + list.length + ')'));
-    var g = el('div', 'bots'); list.forEach(function (b) { g.appendChild(botCard(b, off)); }); box.appendChild(g);
+  var qq = AVV.q.trim().toLowerCase(), sortF = AV_SORTS[AVV.sort][1];
+  var match = function (b) { return !qq || (String(b.strategyName || '') + ' ' + (b.symbol || '') + ' ' + (b.id || '')).toLowerCase().indexOf(qq) >= 0; };
+  var run2 = running.filter(match).sort(sortF), stop2 = mine.filter(function (b) { return running.indexOf(b) < 0; }).filter(match).sort(sortF);
+  function pager(n, key) {
+    var pages = Math.ceil(n / AV_PAGE); if (pages <= 1) return null;
+    if (AVV[key] >= pages) AVV[key] = pages - 1;
+    var d = el('div', 'pager'); d.appendChild(el('span', '', 'Trang ' + (AVV[key] + 1) + ' / ' + pages));
+    var pv = el('button', 'sm', '‹ Trước'); pv.disabled = AVV[key] === 0; pv.onclick = function () { AVV[key]--; renderBots(); };
+    var nx = el('button', 'sm', 'Sau ›'); nx.disabled = AVV[key] >= pages - 1; nx.onclick = function () { AVV[key]++; renderBots(); };
+    d.appendChild(pv); d.appendChild(nx); return d;
   }
-  section('Đang chạy', running, false);
-  section('Đã dừng', stopped, true);
+  function section(title, list, off, key) {
+    if (!list.length) return;
+    box.appendChild(el('div', 'sec-h', title + ' (' + list.length + (qq ? ' khớp tìm kiếm' : '') + ')'));
+    var paged = many ? list.slice(AVV[key] * AV_PAGE, AVV[key] * AV_PAGE + AV_PAGE) : list;
+    if (view === 'list' && many) box.appendChild(botList(paged, off));
+    else { var g = el('div', 'bots'); paged.forEach(function (b) { g.appendChild(botCard(b, off)); }); box.appendChild(g); }
+    if (many) { var pg = pager(list.length, key); if (pg) box.appendChild(pg); }
+  }
+  section('Đang chạy', run2, false, 'pr');
+  section('Đã dừng', stop2, true, 'ps');
+  if (qq && !run2.length && !stop2.length) box.appendChild(el('div', 'empty', 'Không có bot nào khớp "' + AVV.q + '".'));
   if (other.length) box.appendChild(el('div', 'env-note', other.length + ' bot thuộc môi trường ' + (want === 'production' ? 'demo' : 'tiền thật') + ' không hiện ở đây. Đổi chế độ ở tab Nâng cao để thao tác.'));
+}
+// Dạng danh sách gọn: mỗi bot một dòng; bấm vào dòng để mở đầy đủ (nạp/rút tiền, dừng, chạy lại).
+function botList(list, off) {
+  var wrap = el('div', 'blist'), hd = el('div', 'brow head');
+  ['Chiến thuật', 'Trạng thái', 'Hạn mức lỗ', 'Lãi/lỗ', 'Tín hiệu', 'Chạy từ'].forEach(function (x, i) { var c = el('div', i === 3 ? 'pl' : (i === 0 ? '' : 'hide-m'), x); hd.appendChild(c); });
+  wrap.appendChild(hd);
+  list.forEach(function (b) {
+    var st = BST[b.status] || [b.status || '', ''], p = Number(b.profit), hasP = b.profit !== null && !isNaN(p);
+    var row = el('div', 'brow' + (off ? ' off' : '')), n = el('div', 'bn', b.strategyName || b.id);
+    if (b.strategyVersion) n.appendChild(el('small', '', ' v' + b.strategyVersion));
+    n.appendChild(el('small', '', ' · ' + [b.symbol, b.resolution, b.botType === 'SHORT' ? 'Short' : b.botType === 'LONG' ? 'Long' : ''].filter(Boolean).join(' ')));
+    row.appendChild(n);
+    var tg = el('div', ''); tg.appendChild(el('span', 'tag ' + st[1], st[0])); row.appendChild(tg);
+    var lm = el('div', 'hide-m'), u = usedPct(b);
+    if (Number(b.lossLimit) > 0) { var bar = el('div', 'bar'), f = el('i', u >= 80 ? 'd' : u >= 50 ? 'w' : ''); f.style.width = Math.max(u, 2) + '%'; bar.appendChild(f); lm.appendChild(bar); lm.appendChild(el('div', 's', u + '% / ' + money(b.lossLimit))); } else lm.textContent = '–';
+    row.appendChild(lm);
+    row.appendChild(el('div', 'pl ' + (hasP ? (p > 0 ? 'pos' : p < 0 ? 'neg' : '') : ''), hasP ? money(p) : '–'));
+    row.appendChild(el('div', 'hide-m', b.signals === null || b.signals === undefined ? '–' : String(b.signals)));
+    row.appendChild(el('div', 'hide-m', b.startDate ? new Date(b.startDate).toLocaleDateString('vi-VN') : '–'));
+    var det = null;
+    row.onclick = function () {
+      if (det) { det.remove(); det = null; return; }
+      det = el('div', 'bdetail'); det.appendChild(botCard(b, off)); row.parentNode.insertBefore(det, row.nextSibling);
+    };
+    wrap.appendChild(row);
+  });
+  return wrap;
 }
 function botCard(b, off) {
   var st = BST[b.status] || [b.status || '', ''], c = el('div', 'bot' + (off ? ' off' : ''));
@@ -1270,7 +1341,7 @@ function reuse(b) {
   if ($('avStrat').value !== b.strategyId + '|' + b.strategyVersion) say('avStartMsg', 'Chiến thuật này không còn trong danh sách (đã bị xóa hoặc đổi phiên bản).', false);
   else say('avStartMsg', 'Đã chọn lại chiến thuật của bot. Nhập hạn mức lỗ và số tiền nạp rồi bấm Chạy bot. Nếu bot cũ còn chạy, hãy dừng nó trước.', true);
   if (b.lossLimit) $('avLoss').value = b.lossLimit;
-  $('avStrat').scrollIntoView();
+  $('avNew').open = true; $('avNew').scrollIntoView();
 }
 function stopBot(b) {
   if (!confirm('Tài khoản ' + ((accById($('avSel').value) || {}).name || '') + ': dừng bot "' + (b.strategyName || b.id) + '"? Bot sẽ đóng toàn bộ vị thế đang mở (theo giá thị trường) rồi dừng; tiền còn lại về tiểu khoản chính.')) return;

@@ -1,4 +1,4 @@
-// Bot Entrade nhận webhook (TradingView, AmiBroker...) và đặt lệnh phái sinh trên Entrade.
+// Bot Phái Sinh nhận webhook (TradingView, AmiBroker...) và đặt lệnh phái sinh trên Entrade.
 // Mỗi khách tự triển khai Worker này trong tài khoản Cloudflare của mình; xem HUONG_DAN.md.
 //
 // Địa chỉ:  POST/GET /trade   (khóa webhook ở nội dung "key", hoặc ?key=, hoặc /trade/<khóa>)
@@ -7,7 +7,8 @@
 
 import { collectFields, parseRequest } from "./params.js";
 import { fingerprint, keysMatch, seenRecently } from "./security.js";
-import { createEntradeClient } from "./entrade.js";
+import { createBrokerClient } from "./broker.js";
+import { brokerOn, brokersOf } from "./accounts.js";
 import { executeRequest, summarizePositions } from "./trade.js";
 import { ipAllowed } from "./ipcheck.js";
 import { countingFetch, recordRun, SUBREQUEST_LIMIT } from "./stats.js";
@@ -15,6 +16,7 @@ import { describeRun, loadTelegram, sendTelegram, shouldNotify } from "./notify.
 import { handleAdmin } from "./admin.js";
 import { tradingSession } from "./session.js";
 import { qrResponse } from "./qr.js";
+import { handleTelegram } from "./telegram_in.js";
 import { runPreLogin } from "./prelogin.js";
 import { envFor, loadAccounts, resolveTargets } from "./accounts.js";
 import { addEvent, effectiveEnv, getSettings, limitsOf, modeOf, vnDay, webhookKeyOf, withAdminSecret } from "./settings.js";
@@ -100,6 +102,18 @@ export async function handleTrade(request, env, ctx, deps = {}) {
     return json({ ok: false, error: resolved.error }, 400);
   }
 
+  // Sàn đã tắt: một tài khoản thì từ chối rõ ràng; nhóm thì bỏ qua thành viên thuộc sàn đã tắt.
+  const brokers = brokersOf(settings, accounts);
+  const offNames = resolved.targets.filter((t) => !brokerOn(brokers, t)).map((t) => t.name);
+  if (offNames.length) {
+    if (offNames.length === resolved.targets.length) {
+      const msg = `Sàn của tài khoản "${offNames.join(", ")}" đang tắt (bật lại ở tab Tài khoản)`;
+      await logRejected(msg);
+      return json({ ok: false, error: msg }, 400);
+    }
+    resolved.targets = resolved.targets.filter((t) => brokerOn(brokers, t));
+  }
+
   // Chỉ chống trùng khi webhook có "id" (tính riêng từng tài khoản). Không có id thì mỗi lần gửi là một tín hiệu mới:
   // hai lệnh giống hệt nhau (hoặc hai lệnh đóng vị thế liên tiếp) là chuyện bình thường, chặn đi sẽ làm lỡ lệnh thật.
   let targets = resolved.targets;
@@ -121,7 +135,7 @@ export async function handleTrade(request, env, ctx, deps = {}) {
     let outcome;
     let client;
     try {
-      client = deps.clientFor?.(account) ?? deps.client ?? createEntradeClient({ fetch: cfetch, kv: env.STATE, env: envFor(eff, account) });
+      client = deps.clientFor?.(account) ?? deps.client ?? createBrokerClient({ fetch: cfetch, kv: env.STATE, base: eff, account });
       outcome = { ok: true, ...(await executeRequest(client, parsed.value)) };
     } catch (e) {
       // Chỉ ghi thông báo lỗi, không ghi token/mật khẩu.
@@ -202,6 +216,7 @@ export default {
     if (pathname === "/") return Response.redirect(new URL("/admin", request.url).toString(), 302);
     if (pathname === "/admin" || pathname.startsWith("/admin/")) return handleAdmin(request, env, ctx);
     if (pathname === "/qr-cafe.jpg") return qrResponse();
+    if (pathname === "/telegram") return handleTelegram(request, env, ctx);
     if (pathname === "/health") return json({ ok: true, mode: modeOf(env, await getSettings(env.STATE)) });
     if (pathname === "/trade" || pathname.startsWith("/trade/")) {
       if (request.method !== "POST" && request.method !== "GET") return json({ ok: false, error: "Chỉ nhận POST hoặc GET" }, 405);

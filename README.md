@@ -24,3 +24,6 @@ Nếu bot hữu ích với bạn, hãy tặng repo một ⭐ hoặc liên hệ [
 
 ## Mới ở 1.4.0
 Báo lỗi qua Telegram, chặn IP lạ (theo địa chỉ TradingView công bố), chặn ngày nghỉ tự cài, nhật ký lưu trữ theo ngày (xem/tải CSV), bộ đếm lời gọi so với giới hạn Cloudflare, tab Hỗ trợ (Zalo https://zalo.me/84936316128, QR cà phê). Chi tiết: `HUONG_DAN.md`.
+
+## Mới ở 1.5.0
+Đặt lệnh phái sinh cho tài khoản **DNSE (OpenAPI)** với Sandbox (thử) và Production (tiền thật), nhập OTP hằng ngày ở trang quản trị hoặc qua Telegram. Chi tiết: `HUONG_DAN.md`.

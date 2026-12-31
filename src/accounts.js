@@ -16,7 +16,7 @@ async function loadExtra(kv, env) {
   const blob = await kv.get(ACCOUNTS_KEY);
   if (!blob || !env.ADMIN_KEY) return [];
   const d = await decryptJson(env.ADMIN_KEY, blob);
-  return Array.isArray(d?.list) ? d.list.filter((a) => a?.id && a.name && a.user && a.password) : [];
+  return Array.isArray(d?.list) ? d.list.filter((a) => a?.id && a.name && (a.broker === "dnse" || (a.user && a.password))) : [];
 }
 
 export async function saveExtra(kv, adminKey, list) {
@@ -33,8 +33,19 @@ export async function loadAccounts(kv, env) {
 }
 
 /** Danh sách an toàn để gửi về trang: không có mật khẩu, số điện thoại che bớt. */
-export function publicAccounts(accounts, mask) {
-  return accounts.map((a) => ({ id: a.id, name: a.name, user: mask(a.user), loanId: a.loanId || "", main: !!a.main }));
+export function publicAccounts(accounts, mask, globalMode = "demo") {
+  return accounts.map((a) => ({
+    mode: accountMode({ MODE: globalMode }, a),
+    id: a.id,
+    name: a.name,
+    broker: a.broker === "dnse" ? "dnse" : "entrade",
+    user: a.broker === "dnse" ? (a.accountNo ? mask(String(a.accountNo)) : "") : mask(a.user),
+    loanId: a.broker === "dnse" ? String(a.loanPackageId ?? "") : a.loanId || "",
+    main: !!a.main,
+    otpType: a.broker === "dnse" ? (a.otpType === "smart_otp" ? "smart_otp" : "email_otp") : undefined,
+    // DNSE: chỉ cho biết đã nhập khóa hay chưa, không bao giờ trả khóa/secret về trình duyệt.
+    dnseKeys: a.broker === "dnse" ? { sandbox: !!a.sandbox?.apiKey && !!a.sandbox?.apiSecret, production: !!a.production?.apiKey && !!a.production?.apiSecret } : undefined,
+  }));
 }
 
 const same = (a, b) => String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
@@ -67,9 +78,29 @@ export function resolveTargets(accounts, groups, fields, maxGroup) {
   return { ok: true, targets: [def], label: def.name };
 }
 
+/** Chế độ của TỪNG tài khoản: tài khoản chính theo công tắc ở tab Cài đặt; tài khoản thêm sau có chế độ riêng (chưa đặt thì theo công tắc chung như trước). */
+export function accountMode(base, account) {
+  const g = String(base?.MODE ?? "demo").toLowerCase() === "real" ? "real" : "demo";
+  if (!account || account.main) return g;
+  return account.mode === "real" ? "real" : account.mode === "demo" ? "demo" : g;
+}
+
+/** Sàn nào đang bật. Chưa chọn (khách cũ): Entrade bật; DNSE bật nếu đã có tài khoản DNSE. */
+export function brokersOf(settings, accounts) {
+  const b = settings?.brokers;
+  if (b && typeof b === "object") return { entrade: b.entrade !== false, dnse: b.dnse === true, chosen: true };
+  return { entrade: true, dnse: (accounts ?? []).some((a) => a.broker === "dnse"), chosen: (accounts ?? []).length > 0 };
+}
+export const brokerOn = (brokers, account) => (account?.broker === "dnse" ? brokers.dnse : brokers.entrade);
+
+/** Môi trường (có MODE riêng của tài khoản) để tạo client cho tài khoản bất kỳ. */
+export function modeEnv(base, account) {
+  return { ...base, MODE: accountMode(base, account) };
+}
+
 /** Cấu hình để tạo client Entrade cho một tài khoản (base = effectiveEnv). */
 export function envFor(base, account) {
-  const out = { ...base, ENTRADE_USER: account.user, ENTRADE_PASSWORD: account.password };
+  const out = { ...base, MODE: accountMode(base, account), ENTRADE_USER: account.user, ENTRADE_PASSWORD: account.password };
   if (account.loanId) out.LOAN_ID = account.loanId;
   if (!account.main) out.ACCOUNT_ID = account.id;
   return out;

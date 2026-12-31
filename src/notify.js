@@ -65,3 +65,20 @@ export function describeRun({ mode, results, v, calls, limit, positions = true }
 
 /** Cài đặt có yêu cầu báo tin này không? mode: "off" | "errors" | "all". */
 export const shouldNotify = (tgMode, hasError) => tgMode === "all" || (tgMode !== "off" && hasError);
+
+/** Đăng ký / gỡ webhook để bot Telegram gửi tin khách nhắn về Worker (dùng nhận OTP DNSE). */
+export async function setTelegramWebhook(tg, url, secretToken, doFetch = (...a) => fetch(...a)) {
+  return telegramCall(tg, "setWebhook", { url, secret_token: secretToken, allowed_updates: ["message"], drop_pending_updates: true }, doFetch);
+}
+export const deleteTelegramWebhook = (tg, doFetch) => telegramCall(tg, "deleteWebhook", { drop_pending_updates: true }, doFetch);
+export const deleteTelegramMessage = (tg, chatId, messageId, doFetch) => telegramCall(tg, "deleteMessage", { chat_id: chatId, message_id: messageId }, doFetch);
+
+async function telegramCall(tg, method, payload, doFetch = (...a) => fetch(...a)) {
+  try {
+    const res = await doFetch(`${API}/bot${tg.token}/${method}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal: AbortSignal.timeout(8000) });
+    const data = await res.json().catch(() => null);
+    return res.ok && data?.ok ? { ok: true } : { ok: false, error: data?.description ? `Telegram báo: ${data.description}` : `Telegram trả HTTP ${res.status}` };
+  } catch {
+    return { ok: false, error: "Không kết nối được tới Telegram" };
+  }
+}

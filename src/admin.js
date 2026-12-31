@@ -5,11 +5,14 @@
 import { makeSession, randomKey, verifySession } from "./crypto.js";
 import { keysMatch } from "./security.js";
 import { createEntradeClient } from "./entrade.js";
+import { createDnseClient, DnseError } from "./dnse.js";
+import { isDnse } from "./broker.js";
 import { executeRequest } from "./trade.js";
 import { TRADINGVIEW_IPS, isIp } from "./ipcheck.js";
-import { clearTelegram, loadTelegram, maskChat, saveTelegram, sendTelegram, validChat, validToken } from "./notify.js";
+import { TG_SECRET_KEY } from "./telegram_in.js";
+import { deleteTelegramWebhook, setTelegramWebhook, clearTelegram, loadTelegram, maskChat, saveTelegram, sendTelegram, validChat, validToken } from "./notify.js";
 import { getRunStats } from "./stats.js";
-import { envFor, findAccount, loadAccounts, MAIN_NAME, MAX_ACCOUNTS, MAX_NAME, normalizeGroups, publicAccounts, saveExtra } from "./accounts.js";
+import { accountMode, brokerOn, brokersOf, envFor, modeEnv, findAccount, loadAccounts, MAIN_NAME, MAX_ACCOUNTS, MAX_NAME, normalizeGroups, publicAccounts, saveExtra } from "./accounts.js";
 import { PAGE_HTML } from "./admin_page.js";
 import { compareVersions, latestVersion, UPSTREAM_REPO, VERSION } from "./version.js";
 import { collectFields, parseRequest } from "./params.js";
@@ -158,17 +161,30 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
   }
 
   const settings = await getSettings(kv);
-  const makeClient = (eff) => deps.client ?? createEntradeClient({ kv, env: eff });
+  const makeClient = ({ eff, account }) =>
+    deps.client ?? (isDnse(account) ? createDnseClient({ fetch: deps.fetch, kv, env: eff, account }) : createEntradeClient({ kv, env: eff }));
+  const dnseOnly = (target, what) => (isDnse(target.account) ? `${what} chưa hỗ trợ tài khoản DNSE (chỉ có ở Entrade).` : "");
   // Cấu hình Entrade cho tài khoản được chọn trên trang (không chọn = tài khoản chính).
   const accountEff = async (ref) => {
     const base = await effectiveEnv(kv, env, settings);
-    if (!ref || String(ref) === "main") return { eff: base, account: null };
+    if (!ref || String(ref) === "main") return { eff: base, account: null, mode: base.MODE };
     const account = findAccount(await loadAccounts(kv, env), ref);
     if (!account) return { error: "Không có tài khoản này" };
-    return { eff: envFor(base, account), account };
+    return { eff: isDnse(account) ? modeEnv(base, account) : envFor(base, account), account };
   };
+  // Trạng thái OTP hôm nay của từng tài khoản DNSE (chỉ cho biết có/không và hạn, không lộ token).
+  const dnseOtpStates = async () => {
+    const out = {};
+    const base = await effectiveEnv(kv, env, settings);
+    for (const a of (await loadAccounts(kv, env)).filter(isDnse)) {
+      out[a.id] = await createDnseClient({ kv, env: modeEnv(base, a), account: a }).tokenStatus();
+    }
+    return out;
+  };
+  // Có tài khoản nào đang chạy tiền thật (tài khoản Chính theo công tắc chung, tài khoản khác theo chế độ riêng)?
+  const anyReal = async () => (await loadAccounts(kv, env)).some((a) => accountMode({ MODE: modeOf(env, settings) }, a) === "real") || modeOf(env, settings) === "real";
   const realNeedsPassword = async () =>
-    modeOf(env, settings) === "real" && !(await checkPw(body.adminPassword)) ? "Đang ở chế độ tiền thật: hãy nhập lại mật khẩu quản trị" : "";
+    (await anyReal()) && !(await checkPw(body.adminPassword)) ? "Có tài khoản đang chạy tiền thật: hãy nhập lại mật khẩu quản trị" : "";
 
   if (route === "state") {
     const key = await ensureWebhookKey(kv, env, settings);
@@ -176,6 +192,8 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     return json({
       ok: true,
       mode: modeOf(env, settings),
+      anyReal: await anyReal(),
+      brokers: brokersOf(settings, await loadAccounts(kv, env)),
       paused: !!settings.paused,
       hasCreds: !!creds,
       credsUser: creds ? mask(creds.user) : null,
@@ -196,7 +214,7 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
       blockedDates: settings.blockedDates ?? [],
       telegram: await (async () => {
         const tg = await loadTelegram(kv, env.ADMIN_KEY);
-        return { configured: !!tg, chat: tg ? maskChat(tg.chatId) : null, mode: settings.tgMode ?? "errors", positions: !!settings.tgPositions };
+        return { configured: !!tg, chat: tg ? maskChat(tg.chatId) : null, mode: settings.tgMode ?? "errors", positions: !!settings.tgPositions, receive: !!settings.tgReceive };
       })(),
       runStats: await getRunStats(kv),
       archiveDays: ARCHIVE_DAYS,
@@ -204,7 +222,8 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
       upstreamRepo: UPSTREAM_REPO,
       minPassword: MIN_PASSWORD,
       eventsMax: MAX_EVENTS,
-      accounts: publicAccounts(await loadAccounts(kv, env), mask),
+      accounts: publicAccounts(await loadAccounts(kv, env), mask, modeOf(env, settings)),
+      dnseOtp: await dnseOtpStates(),
       groups: settings.groups ?? [],
       maxAccounts: MAX_ACCOUNTS,
       events: await getEvents(kv),
@@ -215,8 +234,9 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
   if (route === "portfolio") {
     const target = await accountEff(body.account);
     if (target.error) return json({ ok: false, error: target.error }, 400);
+    if (dnseOnly(target, "Tab Theo dõi")) return json({ ok: false, error: dnseOnly(target, "Tab Theo dõi") }, 400);
     try {
-      const client = makeClient(target.eff);
+      const client = makeClient(target);
       await client.investorId(); // đăng nhập một lần trước, các lệnh gọi sau dùng chung phiên
       const [bal, orders, deals] = await Promise.all([client.accountBalance(), client.recentOrders(30), client.recentDeals(30)]);
       const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o?.[k] ?? null]));
@@ -251,7 +271,7 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     }
     if (typeof body.sessionOnly === "boolean") next.sessionOnly = body.sessionOnly;
     if (!Object.keys(next).length) return json({ ok: false, error: "Không có giá trị nào để lưu" }, 400);
-    if (modeOf(env, settings) === "real" && !(await checkPw(body.password))) {
+    if ((await anyReal()) && !(await checkPw(body.password))) {
       return json({ ok: false, error: "Đang ở chế độ tiền thật: hãy nhập lại mật khẩu quản trị để đổi giới hạn" }, 401);
     }
     const saved = await saveSettings(kv, next);
@@ -300,7 +320,7 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     if (!validToken(token)) return json({ ok: false, error: "Token bot Telegram chưa đúng dạng (ví dụ 123456789:AAH...). Lấy từ @BotFather." }, 400);
     if (!validChat(chatId)) return json({ ok: false, error: "Chat ID phải là số (nhóm thì bắt đầu bằng dấu trừ) hoặc @tên-kênh" }, 400);
     // Gửi thử TRƯỚC khi lưu để khách biết ngay có đúng không.
-    const sent = await sendTelegram({ token, chatId }, "✅ Bot Entrade đã kết nối Telegram. Từ giờ lệnh lỗi sẽ được báo ở đây.", deps.fetch ?? fetch);
+    const sent = await sendTelegram({ token, chatId }, "✅ Bot Phái Sinh đã kết nối Telegram. Từ giờ lệnh lỗi sẽ được báo ở đây.", deps.fetch ?? fetch);
     if (!sent.ok) return json({ ok: false, error: sent.error }, 400);
     await saveTelegram(kv, env.ADMIN_KEY, token, chatId);
     return json({ ok: true, chat: maskChat(chatId) });
@@ -308,7 +328,7 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
   if (route === "telegram-test") {
     const tg = await loadTelegram(kv, env.ADMIN_KEY);
     if (!tg) return json({ ok: false, error: "Chưa cấu hình Telegram" }, 400);
-    const sent = await sendTelegram(tg, "🔔 Tin thử từ Bot Entrade.", deps.fetch ?? fetch);
+    const sent = await sendTelegram(tg, "🔔 Tin thử từ Bot Phái Sinh.", deps.fetch ?? fetch);
     return json(sent.ok ? { ok: true } : { ok: false, error: sent.error }, sent.ok ? 200 : 400);
   }
   if (route === "telegram-settings") {
@@ -316,7 +336,33 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     await saveSettings(kv, { tgMode: mode, tgPositions: body.positions === true });
     return json({ ok: true });
   }
+  // Cho khách nhắn OTP DNSE cho bot Telegram: đăng ký webhook với mã bí mật ngẫu nhiên.
+  if (route === "telegram-receive") {
+    const tg = await loadTelegram(kv, env.ADMIN_KEY);
+    if (!tg) return json({ ok: false, error: "Hãy kết nối Telegram trước" }, 400);
+    if (body.enabled === true) {
+      if (!/^-?\d+$/.test(String(tg.chatId))) return json({ ok: false, error: "Nhận OTP qua Telegram cần Chat ID dạng số (trò chuyện riêng với bot), không dùng @tên-kênh" }, 400);
+      const pwErr = await realNeedsPassword();
+      if (pwErr) return json({ ok: false, error: pwErr }, 401);
+      const secret = randomKey(24);
+      const r = await setTelegramWebhook(tg, `${url.origin}/telegram`, secret, deps.fetch ?? fetch);
+      if (!r.ok) return json({ ok: false, error: r.error }, 400);
+      await kv.put(TG_SECRET_KEY, secret);
+      await saveSettings(kv, { tgReceive: true });
+    } else {
+      await deleteTelegramWebhook(tg, deps.fetch ?? fetch);
+      await kv.delete(TG_SECRET_KEY);
+      await saveSettings(kv, { tgReceive: false });
+    }
+    return json({ ok: true, enabled: body.enabled === true });
+  }
   if (route === "telegram-clear") {
+    if (settings.tgReceive) {
+      const tg = await loadTelegram(kv, env.ADMIN_KEY);
+      if (tg) await deleteTelegramWebhook(tg, deps.fetch ?? fetch);
+      await kv.delete(TG_SECRET_KEY);
+      await saveSettings(kv, { tgReceive: false });
+    }
     await clearTelegram(kv);
     return json({ ok: true });
   }
@@ -328,7 +374,7 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     const dates = [...new Set((Array.isArray(body.blockedDates) ? body.blockedDates : []).map((s) => String(s).trim()).filter(Boolean))].sort();
     const badDate = (s) => !/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`)) || new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) !== s;
     if (dates.length > 400 || dates.some(badDate)) return json({ ok: false, error: "Ngày nghỉ phải theo dạng năm-tháng-ngày (ví dụ 2027-02-08), tối đa 400 ngày" }, 400);
-    if (modeOf(env, settings) === "real" && !(await checkPw(body.password))) {
+    if ((await anyReal()) && !(await checkPw(body.password))) {
       return json({ ok: false, error: "Đang ở chế độ tiền thật: hãy nhập lại mật khẩu quản trị để đổi các chốt chặn này" }, 401);
     }
     await saveSettings(kv, { ipFilter: body.ipFilter === true, extraIps: extra, blockedDates: dates });
@@ -361,7 +407,7 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     await clearSessions(kv);
     const eff = { ...(await effectiveEnv(kv, env, settings)), ENTRADE_USER: user, ENTRADE_PASSWORD: password };
     try {
-      await makeClient(eff).investorId();
+      await makeClient({ eff }).investorId();
     } catch (e) {
       return json({ ok: false, error: errMsg(e) }, 400);
     }
@@ -375,7 +421,7 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     if (!target.account && !(await loadCreds(kv, env))) return json({ ok: false, error: "Chưa nhập tài khoản Entrade" }, 400);
     await clearSessions(kv, target.account ? [target.account.id] : []);
     try {
-      const loans = await makeClient(target.eff).listLoans();
+      const loans = await makeClient(target).listLoans();
       return json({ ok: true, mode: modeOf(env, settings), loans: loans.map((l) => String(l.name ?? l.id)) });
     } catch (e) {
       return json({ ok: false, error: errMsg(e) }, 502);
@@ -395,14 +441,15 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
   }
 
   if (route === "test-order") {
-    if (modeOf(env, settings) !== "demo") {
-      return json({ ok: false, error: "Lệnh thử chỉ chạy ở chế độ demo. Hãy chuyển về demo trước." }, 400);
-    }
     const side = body.side === "sell" ? "NS" : "NB";
     const target = await accountEff(body.account);
     if (target.error) return json({ ok: false, error: target.error }, 400);
+    if (accountMode(target.eff, target.account) !== "demo") {
+      return json({ ok: false, error: "Lệnh thử chỉ chạy với tài khoản đang ở chế độ demo. Hãy chuyển tài khoản này về demo trước." }, 400);
+    }
+    if (dnseOnly(target, "Lệnh thử tự động")) return json({ ok: false, error: dnseOnly(target, "Lệnh thử tự động") + " Dùng nút Thử mẫu hoặc gửi từ TradingView (Sandbox)." }, 400);
     try {
-      const client = makeClient(target.eff);
+      const client = makeClient(target);
       if (!client.demo) return json({ ok: false, error: "Lệnh thử chỉ chạy ở chế độ demo" }, 400);
       const sym = await client.resolveSymbol(String(body.symbol || "VN30F1M"), { fresh: true });
       if (!sym.marketPrice) return json({ ok: false, error: "Chưa lấy được giá thị trường để đặt lệnh thử" }, 502);
@@ -438,18 +485,16 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
   // Thử gọi đúng nội dung một mẫu webhook (như TradingView sẽ gửi) nhưng chỉ ở demo.
   // Khác "test-order": lệnh được đặt THẬT trên tài khoản demo (có thể khớp và tạo vị thế demo).
   if (route === "test-payload") {
-    if (modeOf(env, settings) !== "demo") {
-      return json({ ok: false, error: "Thử mẫu chỉ chạy ở chế độ demo. Hãy chuyển về demo trước." }, 400);
-    }
     const collected = collectFields("https://bot.invalid/", String(body.payload ?? ""));
     if (collected.error) return json({ ok: false, error: collected.error }, 400);
     const parsed = parseRequest(collected.fields, { maxVolume: limitsOf(env, settings).maxVolume });
     if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400);
     const target = await accountEff(body.account);
     if (target.error) return json({ ok: false, error: target.error }, 400);
+    if (accountMode(target.eff, target.account) !== "demo") return json({ ok: false, error: "Thử mẫu chỉ chạy với tài khoản đang ở chế độ demo/Sandbox. Hãy chuyển tài khoản này về demo trước." }, 400);
     let outcome;
     try {
-      const client = makeClient(target.eff);
+      const client = makeClient(target);
       if (!client.demo) return json({ ok: false, error: "Thử mẫu chỉ chạy ở chế độ demo" }, 400);
       outcome = { ok: true, ...(await executeRequest(client, parsed.value)) };
     } catch (e) {
@@ -497,17 +542,102 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     const password = String(body.password ?? "");
     if (!existing && (!user || !password)) return json({ ok: false, error: "Nhập đủ số điện thoại và mật khẩu Entrade" }, 400);
     if (user.length > 100 || password.length > 200) return json({ ok: false, error: "Số điện thoại hoặc mật khẩu quá dài" }, 400);
-    const next = { id: existing?.id ?? randomKey(8), name, user: user || existing.user, password: password || existing.password, loanId };
+    const next = { id: existing?.id ?? randomKey(8), name, user: user || existing.user, password: password || existing.password, loanId, mode: existing?.mode ?? "demo" };
     if (!existing || user || password) {
       await clearSessions(kv, [next.id]);
       try {
-        await makeClient(envFor(await effectiveEnv(kv, env, settings), { ...next, main: false })).investorId();
+        await makeClient({ eff: envFor(await effectiveEnv(kv, env, settings), { ...next, main: false }) }).investorId();
       } catch (e) {
         return json({ ok: false, error: errMsg(e) }, 400);
       }
     }
     await saveExtra(kv, env.ADMIN_KEY, [...extras.filter((a) => a.id !== next.id), next].map(({ main, ...a }) => a));
-    return json({ ok: true, accounts: publicAccounts(await loadAccounts(kv, env), mask) });
+    return json({ ok: true, accounts: publicAccounts(await loadAccounts(kv, env), mask, modeOf(env, settings)) });
+  }
+
+  // ── Tài khoản DNSE (OpenAPI): khóa riêng cho Sandbox (thử) và Production (tiền thật) ──
+  if (route === "dnse-save") {
+    const pwErr = await realNeedsPassword();
+    if (pwErr) return json({ ok: false, error: pwErr }, 401);
+    const all = await loadAccounts(kv, env);
+    const extras = all.filter((a) => !a.main);
+    const existing = body.id ? extras.find((a) => a.id === body.id && isDnse(a)) : null;
+    if (body.id && !existing) return json({ ok: false, error: "Không có tài khoản DNSE này" }, 404);
+    if (!existing && all.length >= MAX_ACCOUNTS) return json({ ok: false, error: `Tối đa ${MAX_ACCOUNTS} tài khoản` }, 400);
+    const name = String(body.name ?? "").trim();
+    if (!name || name.length > MAX_NAME) return json({ ok: false, error: `Tên tài khoản phải từ 1 đến ${MAX_NAME} ký tự` }, 400);
+    if (all.some((a) => a.id !== existing?.id && (a.name.toLowerCase() === name.toLowerCase() || a.id.toLowerCase() === name.toLowerCase()))) {
+      return json({ ok: false, error: `Tên "${name}" đã có (hoặc trùng tên giữ chỗ)` }, 400);
+    }
+    const accountNo = String(body.accountNo ?? "").trim();
+    if (!/^\d{0,20}$/.test(accountNo)) return json({ ok: false, error: "Số tiểu khoản DNSE chỉ gồm chữ số (để trống để bot tự tìm)" }, 400);
+    const loanPackageId = String(body.loanPackageId ?? "").trim();
+    if (!/^\d{0,12}$/.test(loanPackageId)) return json({ ok: false, error: "Mã gói vay chỉ gồm chữ số (để trống để bot tự tìm)" }, 400);
+    const keyset = (kind, cur) => {
+      const k = String(body[`${kind}Key`] ?? "").trim();
+      const sec = String(body[`${kind}Secret`] ?? "").trim();
+      if (!k && !sec) return cur ?? null; // để trống = giữ nguyên
+      if (!k || !sec) return "ERR";
+      if (k.length > 200 || sec.length > 400) return "ERR";
+      return { apiKey: k, apiSecret: sec };
+    };
+    const sandbox = keyset("sandbox", existing?.sandbox);
+    const production = keyset("production", existing?.production);
+    if (sandbox === "ERR" || production === "ERR") return json({ ok: false, error: "Mỗi môi trường cần nhập đủ cả API Key và API Secret (hoặc để trống cả hai)" }, 400);
+    if (!sandbox && !production) return json({ ok: false, error: "Nhập API Key và Secret của ít nhất một môi trường (nên bắt đầu bằng Sandbox)" }, 400);
+    const otpType = body.otpType === "smart_otp" ? "smart_otp" : body.otpType === "email_otp" ? "email_otp" : existing?.otpType ?? "email_otp";
+    const next = { id: existing?.id ?? randomKey(8), name, broker: "dnse", mode: existing?.mode ?? "demo", otpType, accountNo, loanPackageId, ...(sandbox ? { sandbox } : {}), ...(production ? { production } : {}) };
+    await saveExtra(kv, env.ADMIN_KEY, [...extras.filter((a) => a.id !== next.id), next].map(({ main, ...a }) => a));
+    return json({ ok: true, accounts: publicAccounts(await loadAccounts(kv, env), mask, modeOf(env, settings)) });
+  }
+
+  if (route === "dnse-otp-request" || route === "dnse-otp-submit") {
+    const target = await accountEff(body.account);
+    if (target.error || !isDnse(target.account)) return json({ ok: false, error: target.error || "Đây không phải tài khoản DNSE" }, 400);
+    const client = makeClient(target);
+    try {
+      const otpType = target.account.otpType === "smart_otp" ? "smart_otp" : "email_otp";
+      if (route === "dnse-otp-request") {
+        if (otpType === "smart_otp") return json({ ok: false, error: "Tài khoản này dùng Smart OTP: hãy mở ứng dụng DNSE lấy mã rồi nhập vào ô bên dưới (không cần gửi email)" }, 400);
+        await client.requestOtp();
+        return json({ ok: true, message: "DNSE đã gửi OTP về email đăng ký của bạn. Nhập mã vào ô bên dưới trong vài phút." });
+      }
+      const r = await client.submitOtp(otpType, body.code);
+      return json({ ok: true, exp: r.exp, mode: client.demo ? "demo" : "real" });
+    } catch (e) {
+      return json({ ok: false, error: errMsg(e) }, e instanceof DnseError && e.status ? 502 : 400);
+    }
+  }
+
+  // Bật/tắt TIỀN THẬT riêng cho từng tài khoản (Entrade Demo/Real, DNSE Sandbox/Real). Mặc định luôn là demo/Sandbox.
+  // Bật/tắt từng sàn (Entrade, DNSE). Tắt không xóa gì: tài khoản và khóa vẫn giữ, bot chỉ ngừng dùng.
+  if (route === "brokers-save") {
+    const all = await loadAccounts(kv, env);
+    const next = { entrade: body.entrade !== false, dnse: body.dnse === true };
+    if (!next.entrade && !next.dnse) return json({ ok: false, error: "Hãy bật ít nhất một sàn" }, 400);
+    const cur = brokersOf(settings, all);
+    const turningOff = (cur.entrade && !next.entrade ? "entrade" : "") || (cur.dnse && !next.dnse ? "dnse" : "");
+    if (turningOff) {
+      const liveReal = all.filter((a) => (a.broker === "dnse") === (turningOff === "dnse") && accountMode({ MODE: modeOf(env, settings) }, a) === "real");
+      if (liveReal.length && !(await checkPw(body.adminPassword))) return json({ ok: false, error: `Tắt sàn đang có tài khoản tiền thật (${liveReal.map((a) => a.name).join(", ")}): nhập lại mật khẩu quản trị để xác nhận`, needPassword: true }, 401);
+    }
+    await saveSettings(kv, { brokers: next });
+    return json({ ok: true, brokers: brokersOf(await getSettings(kv), all) });
+  }
+
+  if (route === "account-mode") {
+    const extras = (await loadAccounts(kv, env)).filter((a) => !a.main);
+    const acc = extras.find((a) => a.id === body.id);
+    if (!acc) return json({ ok: false, error: "Không có tài khoản này (tài khoản Chính đổi chế độ ở tab Cài đặt)" }, 404);
+    if (body.mode !== "demo" && body.mode !== "real") return json({ ok: false, error: "Chế độ không hợp lệ" }, 400);
+    if (!(await checkPw(body.adminPassword))) return json({ ok: false, error: "Sai mật khẩu quản trị" }, 401);
+    if (body.mode === "real") {
+      if (body.confirm !== "TIEN THAT") return json({ ok: false, error: "Chưa gõ đúng chữ xác nhận TIEN THAT" }, 400);
+      if (isDnse(acc) && !(acc.production?.apiKey && acc.production?.apiSecret)) return json({ ok: false, error: "Tài khoản DNSE này chưa có API Key/Secret Production (tiền thật). Hãy nhập ở nút Sửa trước." }, 400);
+    }
+    await saveExtra(kv, env.ADMIN_KEY, extras.map(({ main, ...a }) => (a.id === acc.id ? { ...a, mode: body.mode } : a)));
+    await clearSessions(kv, [acc.id]);
+    return json({ ok: true, accounts: publicAccounts(await loadAccounts(kv, env), mask, modeOf(env, settings)) });
   }
 
   if (route === "account-delete") {
@@ -519,7 +649,8 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
     const groups = (settings.groups ?? []).map((g) => ({ ...g, members: g.members.filter((m) => m !== body.id) }));
     await saveSettings(kv, { groups });
     await clearSessions(kv, [body.id]);
-    return json({ ok: true, accounts: publicAccounts(await loadAccounts(kv, env), mask), groups });
+    await Promise.all(["sandbox", "production"].flatMap((e) => [kv.delete(`dnse:tt:${body.id}:${e}`), kv.delete(`dnse:loans:${body.id}:${e}`)]));
+    return json({ ok: true, accounts: publicAccounts(await loadAccounts(kv, env), mask, modeOf(env, settings)), groups });
   }
 
   // Lưu toàn bộ danh sách nhóm (thêm/sửa/xóa nhóm ở trang rồi gửi lên một lần).
@@ -536,7 +667,8 @@ export async function handleAdmin(request, env, ctx, deps = {}) {
   if (route === "bots" || route === "strategies" || route === "bot-start" || route === "bot-stop" || route === "bot-transfer") {
     const target = await accountEff(body.account);
     if (target.error) return json({ ok: false, error: target.error }, 400);
-    const client = makeClient(target.eff);
+    if (dnseOnly(target, "Avatar")) return json({ ok: false, error: dnseOnly(target, "Avatar") }, 400);
+    const client = makeClient(target);
     const wantEnv = client.demo ? "papertrade" : "production";
     const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o?.[k] ?? null]));
     const pickBot = (b) => ({

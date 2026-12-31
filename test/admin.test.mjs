@@ -108,7 +108,7 @@ test("admin: trang chính mở được, có CSP, và không cần đăng nhập
   const res = await call(env(), "/admin");
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-security-policy"), /default-src 'none'/);
-  assert.match(await res.text(), /Bot Entrade/);
+  assert.match(await res.text(), /Bot Phái Sinh/);
 });
 
 test("admin: sai mật khẩu 401, quá 5 lần thì 429, đúng thì có cookie HttpOnly", async () => {

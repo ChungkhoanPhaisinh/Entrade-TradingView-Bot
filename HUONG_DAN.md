@@ -166,3 +166,35 @@ npm test
 **Nhật ký lưu trữ**: ngoài 200 mục xem nhanh, mọi tín hiệu được lưu theo ngày (tối đa 400 ngày). Tab Nhật ký, mục "Nhật ký lưu trữ": chọn khoảng ngày để xem hoặc tải CSV. Lưu ý: mỗi tín hiệu tốn thêm 1 lần ghi KV (gói miễn phí cho khoảng 1000 lần ghi mỗi ngày).
 
 **Hỗ trợ**: tab Hỗ trợ có kênh Zalo tác giả (https://zalo.me/84936316128) và mã QR mời cà phê.
+
+## Dùng thêm tài khoản DNSE (OpenAPI) - bản 1.5.0
+
+Bot đặt lệnh phái sinh được cho **tài khoản DNSE** bên cạnh Entrade. Hai sàn dùng chung webhook, nhóm tài khoản, chống trùng, giới hạn an toàn, Telegram và nhật ký.
+
+**Chuẩn bị:** trên web DNSE, mục LightSpeed API, tạo API Key và Secret. DNSE có hai môi trường với hai bộ khóa riêng: **Sandbox** (thử nghiệm, lệnh giả lập) và **Production** (tiền thật). Bắt đầu bằng Sandbox.
+
+**Thêm tài khoản:** tab Tài khoản, mục "Thêm tài khoản DNSE". Nhập tên gọi, khóa Sandbox (và khóa Production nếu muốn). Số tiểu khoản phái sinh và mã gói vay không bắt buộc: để trống bot tự tìm, nếu lỗi thì nhập tay. Bấm "Thử kết nối" để kiểm tra khóa.
+
+**Quy tắc an toàn:** mỗi tài khoản có chế độ riêng. Tài khoản mới luôn ở **demo** (DNSE: Sandbox, khóa Sandbox). Chỉ khi bạn bấm **Bật tiền thật** trên thẻ của đúng tài khoản đó (gõ TIEN THAT và nhập lại mật khẩu) bot mới dùng Production với khóa Production. Thiếu khóa của chế độ đang chọn thì báo lỗi, không bao giờ tự rơi sang môi trường kia.
+
+**OTP mỗi ngày (chỉ ở tiền thật):** với tài khoản đang demo, DNSE Sandbox có OTP mặc định nên bot tự xử lý, bạn không phải nhập. Khi tài khoản chuyển sang tiền thật, khác Entrade, DNSE cần mã OTP để cấp "trading token" dùng khoảng 8 giờ. Mỗi tài khoản dùng **một** loại OTP, đúng loại bạn đã đăng ký với DNSE (OTP email hoặc Smart OTP); bot không đổi được loại này, muốn đổi phải làm với DNSE rồi sửa lại tài khoản ở đây. Có hai cách nhập mã:
+1. **Trang quản trị (ưu tiên):** tab Tài khoản, mục "OTP DNSE hôm nay": nếu dùng OTP email thì bấm **Gửi OTP về email** rồi dán mã vào ô; nếu dùng Smart OTP thì mở ứng dụng DNSE lấy mã. Bấm "Dùng mã này".
+2. **Telegram:** tab Nâng cao, tick "Cho phép nhắn OTP DNSE cho bot Telegram". Sau đó nhắn cho bot: `/otp` (chỉ với OTP email: DNSE gửi mã về email) rồi `/otp 123456`. Có nhiều tài khoản DNSE thì thêm tên phía sau, ví dụ `/otp 123456 DNSE chính`. Bot chỉ nhận từ đúng Chat ID của bạn, tự xóa tin chứa mã sau khi dùng. Nên dùng cuộc trò chuyện riêng với bot.
+
+Nếu bật "Đăng nhập sẵn 8h30", sáng nào tài khoản DNSE chưa có OTP bot sẽ tự nhờ DNSE gửi OTP email và nhắn Telegram nhắc bạn. Chưa có OTP mà tín hiệu TradingView tới thì bot từ chối, ghi nhật ký và báo Telegram; bot **không** xếp hàng lệnh chờ.
+
+**Gửi tín hiệu cho DNSE:** thêm `"account":"tên tài khoản"` (hoặc `"group"`) vào JSON như Entrade. Một nhóm có thể gồm cả tài khoản Entrade và DNSE.
+
+**Chưa hỗ trợ cho DNSE:** tab Theo dõi (chỉ liệt kê tài khoản Entrade), tab Avatar và nút lệnh thử tự động (dùng "Thử mẫu" hoặc gửi từ TradingView trên Sandbox). Bot chỉ đặt lệnh và đóng vị thế **phái sinh** trên DNSE.
+
+**Lưu ý:** phần DNSE được viết theo tài liệu OpenAPI và kiểm tra bằng dữ liệu giả; hãy thử kỹ trên Sandbox trước khi dùng Production.
+
+**Nhiều tài khoản DNSE:** mỗi tài khoản có OTP riêng, nên tab DNSE có một thẻ OTP riêng cho từng tài khoản (ghi rõ tên, loại OTP, trạng thái "đã có OTP đến mấy giờ"). Trên Telegram, có nhiều tài khoản thì bắt buộc gõ tên tài khoản sau mã, ví dụ `/otp 123456 DNSE chính`, và bot trả lời mã vừa dùng cho tài khoản nào.
+
+## Tab Tài khoản gộp, bật/tắt sàn, tiền thật theo từng tài khoản (bản 1.5.0)
+
+- **Tab Tài khoản** (tab đầu tiên) gộp phần cài đặt cũ: chọn sàn bạn dùng (Entrade, DNSE hoặc cả hai), thêm tài khoản, nhóm, OTP DNSE.
+- **Chỉ dùng một sàn?** Bỏ tick sàn còn lại ở "Sàn đang dùng". Tài khoản đã lưu không bị xóa, bot chỉ ngừng dùng sàn đó; tín hiệu gửi cho tài khoản của sàn đã tắt bị từ chối kèm lý do.
+- **Mỗi tài khoản một nhãn chế độ:** DEMO/SANDBOX màu xanh, TIỀN THẬT màu đỏ, ghi rõ sàn. Bật hoặc tắt tiền thật bằng nút trên thẻ của tài khoản đó; hộp xác nhận ghi rõ tên và sàn. Các tab TradingView, Theo dõi, Avatar đều ghi nhãn này cạnh tên tài khoản. Không còn công tắc Demo/Tiền thật chung; đầu trang chỉ có dòng tóm tắt.
+- Khách cũ không phải làm lại gì: tài khoản Entrade cũ vẫn chạy như trước.
+- Khung "Bắt đầu nhanh" có thể tắt bằng dấu ✕ và hiện lại bằng liên kết bên dưới.
